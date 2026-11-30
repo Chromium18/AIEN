@@ -257,7 +257,7 @@ local skills = {
 
 -- used for define infantry teams carrier capacity by attribute. BEWARE: the table key are not "classes", are actual DCS attributes enum. Don't add "casual" things, stick to them. You can find a list here: https://wiki.hoggitworld.com/view/DCS_enum_attributes 
 local dismountCarriers = {
-    ["Trucks"] = 16,    -- this should be handled as a 3 teams of 4 each
+    ["Trucks"] = 16,    -- this is handled as 4 teams of 4 each (floor(16/4))
     ["APC"] = 8,        -- this should be handled as a 2 teams of 4 each
     ["IFV"] = 5,        -- this should be handled as a 1 teams of 4 each
 }
@@ -322,16 +322,17 @@ if env.mission and env.mission.date and env.mission.date.Year then
         env.info(("AIEN mission date: " .. tostring(y)))
     end
 
-    if y < 1980 then
-        dismountTeamsWest["manpads"] = nil
-        if AIEN.config.AIEN_debugProcessDetail == true then
-            env.info(("AIEN removed stinger"))
-        end
-    elseif y < 1970 then
+    -- the most restrictive condition must be checked first, otherwise "y < 1980" would catch every year below 1970 too and the "all manpads" branch would never run
+    if y < 1970 then
         dismountTeamsEast["manpads"] = nil
         dismountTeamsWest["manpads"] = nil
         if AIEN.config.AIEN_debugProcessDetail == true then
             env.info(("AIEN removed all manpads"))
+        end
+    elseif y < 1980 then
+        dismountTeamsWest["manpads"] = nil
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info(("AIEN removed stinger"))
         end
     end
 end
@@ -10814,7 +10815,7 @@ local function groupMountTeam(group)
     -- the original vehicle is defined in a very "stupid" way: by searching unit name in the others groups nearby, which should be there
     -- in the dismounted group name. It's a very "hardcoded" convetion, I know, but still less complicated than many other solutions
     -- and does not require to track troops in another separated db (which already are too many to me)
-    -- timing of 7 mins (420 s) seems reasonable to me for the regrouping of the dismounted troops, given the 2 km range.
+    -- timing: the dismounted troops are called back after AIEN.config.remountTime (600 s by default). Once they have been ordered to move (2 km range), mountTeam waits a further 600 s before extractTroops loads them back on board.
 
     if group and group:isExist() == true and #group:getUnits() > 0 then
         for _, uData in pairs(group:getUnits()) do 
@@ -10873,7 +10874,7 @@ local function groupCheckForManpad(group)
     return nil
 end
 
-local function groupDeployManpad(group) -- this won't trigger the deploy of any kind of troops, but only for the manpad team (if there)
+local function groupDeployManpad(group) -- only vehicles carrying a manpad team are considered, but deployTroops then dismounts ALL the teams loaded on that vehicle, not only the manpad one
 	if group and group:isExist() then
 		local manpadTeams = groupCheckForManpad(group)
         if AIEN.config.AIEN_debugProcessDetail == true then
