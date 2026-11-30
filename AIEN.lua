@@ -10557,6 +10557,52 @@ local function defineTroopsNumber(unit)
     return 0
 end
 
+-- loads the pre-assigned infantry teams on a single carrier unit (IFV, APC, Trucks). It follows the same logic used at mission start in populate_Db,
+-- and it is used for the carriers that appear later in the mission (see event_birth)
+local function loadDismountTeams(un, coa)
+    if un and un:isExist() then
+        local people = defineTroopsNumber(un)
+        if people > 0 then
+            local uId = un:getID()
+            infcarrierDb[uId] = people
+
+            local refTbl = dismountTeamsWest
+            if coa == 1 then
+                refTbl = dismountTeamsEast
+            end
+
+            local function loadTeam()
+                local r = aie_random(1,100)
+                local c = nil
+                local lim = 0
+                for _, tData in pairs(refTbl) do
+                    if r > tData.p and tData.p > lim then
+                        c = tData.c
+                        lim = tData.p
+                    end
+                end
+
+                if c then
+                    local curMount = mountedDb[uId] or {}
+                    curMount[#curMount+1] = c
+                    mountedDb[uId] = curMount
+                    infcarrierDb[uId] = infcarrierDb[uId] - #c
+                end
+            end
+
+            for i = 1, math.floor(people/4) do
+                if infcarrierDb[uId] >= 4 then
+                    loadTeam()
+                end
+            end
+
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", loadDismountTeams: loaded " .. tostring(un:getName()) .. ", free places " .. tostring(infcarrierDb[uId])))
+            end
+        end
+    end
+end
+
 local function deployTroops(unit, exactPos)
 	
     local _point = unit:getPoint()
@@ -14029,6 +14075,15 @@ local function event_birth(initiator)
                         --env.info((tostring(ModuleName) .. ", event_birth: s " .. tostring(s)))
                         groundgroupsDb[gp:getID()] = {group = gp, class = c, n = gp:getName(), coa = gp:getCoalition(), detection = det, threat = thr, tasked = false, skill = s}
                         --env.info((tostring(ModuleName) .. ", event_birth: adding to groundgroupsDb " .. tostring(gp:getName() )))
+                    end
+
+                    -- dismount: carriers that appear after mission start get their infantry teams too. Never when CTLD or CSAR are active, and never twice on the same unit (populate_Db already filled the ones present at start)
+                    if AIEN.config.dismount == true and not ctld and not csar then
+                        if initiator:hasAttribute("IFV") or initiator:hasAttribute("APC") or initiator:hasAttribute("Trucks") then
+                            if infcarrierDb[initiator:getID()] == nil then
+                                loadDismountTeams(initiator, gp:getCoalition())
+                            end
+                        end
                     end
                 end
             end
