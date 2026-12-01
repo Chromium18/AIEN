@@ -13931,19 +13931,19 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                         if AIEN.config.AIEN_debugProcessDetail == true then
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, s_fireMis is 0, won't be able to call fire support"))
                                         end	                                  
-                                        av_ac[9] = nil
+                                        av_ac[10] = nil -- remove fireMissionOnShooter (index 9 is coverADS, which is handled separately below)
                                     end 
                                     if not a_pos or not s_detected then -- enemy position unknown
                                         if AIEN.config.AIEN_debugProcessDetail == true then
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, enemy not detected, won't be able to move toward the enemy"))
                                         end	                                  
-                                        av_ac[5] = nil
+                                        av_ac[6] = nil -- remove attack (index 5 is withdraw)
                                     end
                                     if db_group.class == "ARTY" or db_group.class == "MISSILE" or db_group.class == "MLRS" then -- group is an arty or mlrs
                                         if AIEN.config.AIEN_debugProcessDetail == true then
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, ally is an arty or mlrs, won't be able to move toward the enemy"))
                                         end	                                  
-                                        av_ac[5] = nil
+                                        av_ac[6] = nil -- remove attack (index 5 is withdraw)
                                     end
                                     if s_cat == 0 or s_cat == 1 or s_cls == "ARBN" then -- shooter is airborne
                                         if AIEN.config.AIEN_debugProcessDetail == true then
