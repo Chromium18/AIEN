@@ -11717,6 +11717,137 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
     end
 end
 
+-- [CT-BEGIN] ac_coverTerrain, added on branch claude/aien-work. To remove it: delete this block, the [11] entry in reactionsDb and the two "[CT]" lines in event_hit (or revert the commit). Search for "[CT" to find all of them.
+local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group move to a nearby point that the shooter can't see, because of the terrain relief
+    -- group is the group subject of the action
+    -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter
+    -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
+    -- sa is the SA table passed from the group DB (not used here)
+
+    -- tuning values
+    local ringMin       = 100   -- m, minimum distance of the candidate points from the group
+    local ringMax       = 350   -- m, maximum distance of the candidate points from the group
+    local candidates    = 16    -- number of candidate points that are evaluated
+    local eyeOwn        = 2.5   -- m, height above ground used for the group side of the line of sight
+    local eyeShooter    = 3     -- m, height above ground used for the shooter side of the line of sight
+    local maxSlope      = 15    -- degrees, steeper candidate points are discarded
+    local noCloser      = 20    -- m, a candidate point can't be closer to the shooter than the group is now, minus this value
+    local destRadius    = 15    -- m, randomization of the final destination (kept small, the exact point matters)
+
+    if AIEN.config.AIEN_debugProcessDetail then
+        env.info((tostring(ModuleName) .. ", ac_coverTerrain launched"))
+    end
+
+    if group and group:isExist() and ownPos and ownPos.x and ownPos.z and tgtPos and tgtPos.x and tgtPos.z then
+
+        -- max slope around a point, sampled in the 4 directions. land.getHeight wants a vec2 (x, y where y is the world z)
+        local function slopeAt(x, z, d)
+            local h0 = land.getHeight({x = x, y = z})
+            local m = 0
+            for _, o in ipairs({{d, 0}, {-d, 0}, {0, d}, {0, -d}}) do
+                local s = math.abs(math.deg(math.atan((land.getHeight({x = x + o[1], y = z + o[2]}) - h0) / d)))
+                if s > m then
+                    m = s
+                end
+            end
+            return m
+        end
+
+        local shooterEye = {x = tgtPos.x, y = land.getHeight({x = tgtPos.x, y = tgtPos.z}) + eyeShooter, z = tgtPos.z}
+        local dOwn = getDist(ownPos, tgtPos)
+        local best = nil
+        local bestR = nil
+        local apiFailed = false
+
+        for i = 1, candidates do
+            local theta = 2 * math.pi * math.random()
+            local r = ringMin + (ringMax - ringMin) * math.random()
+            local cx = ownPos.x + math.cos(theta) * r
+            local cz = ownPos.z + math.sin(theta) * r
+
+            local st = land.getSurfaceType({x = cx, y = cz})
+            if st == 1 or st == 4 then -- land or road, same filter used elsewhere in this script
+                local cy = land.getHeight({x = cx, y = cz})
+                local cand = {x = cx, y = cy, z = cz}
+
+                -- don't get closer to the shooter, and avoid steep terrain
+                if getDist(cand, tgtPos) >= dOwn - noCloser and slopeAt(cx, cz, 5) <= maxSlope then
+                    local ok, visible = pcall(land.isVisible, shooterEye, {x = cx, y = cy + eyeOwn, z = cz})
+                    if not ok then
+                        apiFailed = true
+                        break
+                    end
+                    -- keep the nearest point that the shooter can't see
+                    if visible == false and (not bestR or r < bestR) then
+                        best = cand
+                        bestR = r
+                    end
+                end
+            end
+        end
+
+        if apiFailed then
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_coverTerrain return false, land.isVisible raised an error"))
+            end
+            return false
+        end
+
+        if best then
+            local dest = best
+            local funcDoAction = function()
+                if group:isExist() then
+                    moveToPoint(group, dest, destRadius, 1)
+                end
+            end
+
+            local delay = getReactionTime(skill)
+            timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
+
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_coverTerrain group planned reaction, point at " .. tostring(math.floor(bestR)) .. " m"))
+            end
+
+            if resume then
+                -- check if there's a route to be followed once action end
+                local destination = nil
+                local points = getMEroute(group)
+                if points and #points > 1 then
+                    local data = points[#points]
+                    if data and type(data) == "table" then
+                        destination = { x = data.x, y = land.getHeight({x = data.x, y = data.y}), z = data.y}
+                    end
+                end
+                if not destination then
+                    destination = ownPos
+                end
+                local funcresumeRoute = function()
+                    if group:isExist() then
+                        if AIEN.config.AIEN_debugProcessDetail == true then
+                            env.info((tostring(ModuleName) .. ", ac_coverTerrain group planning coming back to original destination"))
+                        end
+                        moveToPoint(group, destination, 200, 10)
+                    end
+                end
+                timer.scheduleFunction(funcresumeRoute, nil, timer.getTime() + aie_random(420, 900))
+            end
+
+            return true
+        else
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_coverTerrain return false, no hidden point found"))
+            end
+            return false
+        end
+    else
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_coverTerrain return false due to missing variable"))
+        end
+        return false
+    end
+end
+-- [CT-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
@@ -12384,6 +12515,76 @@ local reactionsDb = {
             ["ARBN"] = 5,
         },          
     },
+    -- [CT-BEGIN] ac_coverTerrain scoring. Index 11 on purpose: event_hit removes actions by number, so new ones go at the end.
+    -- With the default config (skill_action_const = false) the limit is skill*2: Average (4) sees up to 8, so it does NOT get this action; Good and above do.
+    -- If you ever uncomment the ac_airSupport block below, give it index 12.
+    [11]    = { -- ac_coverTerrain
+        ["name"] = "ac_coverTerrain",
+        ["ac_function"] = ac_coverTerrain,
+        ["message"] = "We're moving to a nearby spot hidden from the enemy by the terrain.",
+        ["resume"] = true,
+        ["w_cat"] = { -- weapon category
+            [0] = 1.5, -- shell
+            [1] = 1.5, -- missile
+            [2] = 1, -- rocket
+            [3] = 0, -- bomb
+        },
+        ["s_cat"] = { -- unit category
+            [0] = 0, -- airplane
+            [1] = 0, -- helicopter
+            [2] = 2.5, -- ground unit
+            [3] = 1, -- ship
+            [4] = 1.5, -- structure
+        },
+        ["s_indirect"] = {
+            [0] = 1.5, -- not an indirect fire unit
+            [1] = 0, -- is an indirect fire unit
+        },
+        ["s_close"] = { -- shooter is within wpn range
+            [0] = 3, -- not so close: can't shoot back, hiding makes sense
+            [1] = 0.5, -- close: the group can answer, other actions fit better
+        },
+        ["s_fireMis"] = { -- shooter position and speed
+            [0] = 0, -- detailed shooter position not known
+            [1] = 0, -- detailed shooter position known
+        },
+        ["o_cls"] = {
+            ["MBT"] = 1.5,
+            ["ATGM"] = 2,
+            ["MLRS"] = 0.5,
+            ["ARTY"] = 0.5,
+            ["MISSILE"] = 0.5,
+            ["MANPADS"] = 1,
+            ["SHORAD"] = 1,
+            ["AAA"] = 0.5,
+            ["SAM"] = 0,
+            ["IFV"] = 1.5,
+            ["APC"] = 1.5,
+            ["RECCE"] = 1.5,
+            ["LOGI"] = 1.5,
+            ["INF"] = 0.5,
+            ["UNKN"] = 0.5,
+        },
+        ["s_cls"] = {
+            ["MBT"] = 1.5,
+            ["ATGM"] = 1.5,
+            ["MLRS"] = 0,
+            ["ARTY"] = 0,
+            ["MISSILE"] = 0,
+            ["MANPADS"] = 0,
+            ["SHORAD"] = 0.5,
+            ["AAA"] = 0.5,
+            ["SAM"] = 0,
+            ["IFV"] = 1.5,
+            ["APC"] = 1,
+            ["RECCE"] = 1,
+            ["LOGI"] = 0.5,
+            ["INF"] = 0.5,
+            ["UNKN"] = 0.5,
+            ["ARBN"] = 0,
+        },
+    },
+    -- [CT-END]
     -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
     --[[
     [11] 	= {
@@ -13952,9 +14153,13 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                         av_ac[6] = nil -- remove attack
                                         av_ac[8] = nil -- remove ground support
                                         av_ac[3] = nil -- remove disperse
+                                        av_ac[11] = nil -- [CT] remove coverTerrain, terrain line of sight is meaningless against an airborne shooter
                                     end
                                     if s_cls ~= "ARBN" then -- shooter is not airborne
                                         av_ac[9] = nil -- remove cover ADS
+                                    end
+                                    if s_indirect == 1 then -- [CT] shooter is indirect fire: the line of sight to it is not what matters
+                                        av_ac[11] = nil -- remove coverTerrain
                                     end
                                     if not unit:hasAttribute("Armored vehicles") then
                                         av_ac[4] = nil -- remove drop smoke
