@@ -11076,6 +11076,7 @@ local function ac_panic(group, ownPos, tgtPos, resume, sa, skill) -- this will m
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the random point on the F10 map (white circles: allowed distance range). Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_panic launched, move randomly"))
     end    
@@ -11101,6 +11102,15 @@ local function ac_panic(group, ownPos, tgtPos, resume, sa, skill) -- this will m
                     np = getRandTerrainPointInCircle(ownPos, AIEN.config.repositionDistance*6, AIEN.config.repositionDistance*3, true)
                 end
                 
+                if markerDebug == true and np then -- [DBG]
+                    pcall(dbgDrawShapes, dbgName(group), {
+                        {t = "line", a = ownPos, b = np, c = {1, 0.9, 0, 1}},
+                        {t = "circle", p = ownPos, r = AIEN.config.repositionDistance * 3, c = {1, 1, 1, 0.8}, nofill = true, lt = 2},
+                        {t = "circle", p = ownPos, r = AIEN.config.repositionDistance * 6, c = {1, 1, 1, 0.8}, nofill = true, lt = 2},
+                        {t = "circle", p = np, r = 50, c = {1, 0.3, 0.3, 1}},
+                        {t = "text", p = {x = np.x + 60, z = np.z}, s = "PANIC (punto casuale)", c = {1, 0.3, 0.3, 1}},
+                    })
+                end
                 moveToPoint(group, np, 50, 5)
             end 
         end
@@ -11421,6 +11431,7 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the 4 search areas, the building clusters found and the chosen one on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_coverBuildings launched"))
     end    
@@ -11543,6 +11554,26 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
                 end
                 local dest = findNearestPoint(ownPos, p1, p2, p3, p4)
                 
+                if markerDebug == true then -- [DBG]
+                    local shapes = {}
+                    local centers = {pos1, pos2, pos3, pos4}
+                    local found = {p1, p2, p3, p4}
+                    for i = 1, 4 do
+                        shapes[#shapes + 1] = {t = "circle", p = centers[i], r = AIEN.config.proxyBuildingDistance, c = {0.6, 0.6, 0.6, 0.8}, nofill = true, lt = 2}
+                        if found[i] then
+                            shapes[#shapes + 1] = {t = "circle", p = found[i], r = 120, c = {0.9, 0.7, 0.3, 1}}
+                            shapes[#shapes + 1] = {t = "text", p = {x = found[i].x + 130, z = found[i].z}, s = "EDIFICI (area " .. i .. ")", c = {0.9, 0.7, 0.3, 1}}
+                        end
+                    end
+                    if dest then
+                        shapes[#shapes + 1] = {t = "line", a = ownPos, b = dest, c = {1, 0.9, 0, 1}}
+                        shapes[#shapes + 1] = {t = "circle", p = dest, r = AIEN.config.repositionDistance, c = {0, 1, 0.2, 1}, nofill = true}
+                        shapes[#shapes + 1] = {t = "text", p = {x = dest.x + 130, z = dest.z + 60}, s = "COVERBUILDINGS (scelto)", c = {0, 1, 0.2, 1}}
+                    end
+                    shapes[#shapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
+                    pcall(dbgDrawShapes, dbgName(group), shapes)
+                end
+
                 if dest then
                     local funcDoAction = function()
                         if group:isExist() then
@@ -11588,6 +11619,14 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
                     return false
                 end                    
             else
+                if markerDebug == true then -- [DBG] nothing found: show the areas that were searched
+                    local shapes = {{t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
+                                    {t = "text", p = {x = ownPos.x + 20, z = ownPos.z}, s = "COVERBUILDINGS: nessun gruppo di edifici libero dal nemico", c = {1, 0.3, 0.3, 1}}}
+                    for _, c in ipairs({pos1, pos2, pos3, pos4}) do
+                        shapes[#shapes + 1] = {t = "circle", p = c, r = AIEN.config.proxyBuildingDistance, c = {0.6, 0.6, 0.6, 0.8}, nofill = true, lt = 2}
+                    end
+                    pcall(dbgDrawShapes, dbgName(group), shapes)
+                end
                 if AIEN.config.AIEN_debugProcessDetail == true then
                     env.info((tostring(ModuleName) .. ", ac_coverBuildings didn't found a suitable place"))
                 end
