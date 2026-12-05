@@ -11019,7 +11019,7 @@ local function dbgDrawShapes(gName, shapes)
             end
             pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, fill, sh.lt or 1, true)
         elseif sh.t == "text" then
-            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, sh.s)
+            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, tostring(gName) .. ": " .. tostring(sh.s)) -- group name first, so it is clear who does what
         end
     end
 end
@@ -11927,7 +11927,7 @@ local function ctDrawMarks(gName, info)
     end
     if info.chosen then
         circle(info.chosen.x, info.chosen.z, 20, {0, 1, 0, 1}, {0, 1, 0, 0.3}, 1)
-        text(info.chosen.x + 25, info.chosen.z, "SCELTO", {0, 1, 0, 1}, 16)
+        text(info.chosen.x + 25, info.chosen.z, gName .. ": SCELTO", {0, 1, 0, 1}, 16)
     end
 end
 
