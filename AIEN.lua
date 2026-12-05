@@ -74,6 +74,7 @@ AIEN.config.maxGroupInMovement  = 10        -- number, used to limit the maximum
 
 -- User bug report: prior to report a bug, please try reproducing it with this variable set to "true"
 AIEN.config.AIEN_debugProcessDetail = false
+AIEN.config.markerDebug = true -- [DBG] true: reactions and counter battery draw on the F10 map what they decided (labels start with the group name, marks disappear after 60 s). Set to false for normal missions
 
 
 -- ############################################################################################################
@@ -10208,7 +10209,7 @@ end
 
 
 -- [DBG-BEGIN] map marks used by the markerDebug variable of the reactions (branch claude/aien-work). Marks are kept per name, a new drawing with the same name replaces the old marks.
--- Used only when the markerDebug local of a reaction is true. To remove the visual debug: set markerDebug = false in each reaction, or delete the "[DBG]" lines and this block.
+-- Used only when AIEN.config.markerDebug is true (see the config area). To remove the visual debug: set it to false, or delete the "[DBG]" lines and this block.
 local ctMarks = {}
 local ctMarkId = 771000
 local function ctClearMarks(gName) -- no argument: removes all the marks
@@ -10326,7 +10327,6 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
     -- * if it's there, since we don't want to do calc much, we simply apply some random math formula that depends on distance as a probabilty of trajectory calc IRL and, also, the accuracy
     
     -- * if the random pass, the tgt is the passed for arty fire after a random timing that is counterBatteryPlanDelay+-35%.
-    local markerDebug = true -- [DBG] true: draws on the F10 map what this function evaluated (radar, probability, artillery, aim point). Set to false for normal missions
     if hitPos and tgtPos and coa then
         if type(hitPos) == "table" and type(tgtPos) == "table" then
             if hitPos.x and hitPos.z and tgtPos.x and tgtPos.z then
@@ -10383,7 +10383,7 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
 
                     -- [DBG] drawing of the evaluation. note: result is a short text, extra is the aim point and its error radius when the fire is planned
                     local function dbgCB(result, aim, errRadius)
-                        if markerDebug ~= true then
+                        if AIEN.config.markerDebug ~= true then
                             return
                         end
                         local okA, aPos = pcall(function() return arty:getUnit(1):getPoint() end)
@@ -11121,7 +11121,6 @@ end
 
 local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-explanatory
     -- doesn't stop a moving group, it simply set its speed as fast as possible. If the group is stationary, it does nothing
-    local markerDebug = true -- [DBG] true: marks the group on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_accelerate launched"))
     end    
@@ -11132,7 +11131,7 @@ local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-e
             local c = group:getController()
             if c then
                 c:setSpeed(30, true) -- 30 m/s = 108 km/h
-                if markerDebug == true and ownPos then -- [DBG]
+                if AIEN.config.markerDebug == true and ownPos then -- [DBG]
                     pcall(dbgDrawShapes, dbgName(group), {
                         {t = "circle", p = ownPos, r = 40, c = {1, 0.9, 0, 1}},
                         {t = "text", p = {x = ownPos.x + 50, z = ownPos.z}, s = "ACCELERATE", c = {1, 0.9, 0, 1}},
@@ -11160,14 +11159,13 @@ local function ac_disperse(group, ownPos, tgtPos, resume, sa, skill) -- basicall
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: marks the group on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_disperse launched, move randomly"))
     end    
     
     if group then
         groupAllowDisperse(group)
-        if markerDebug == true and ownPos then -- [DBG]
+        if AIEN.config.markerDebug == true and ownPos then -- [DBG]
             pcall(dbgDrawShapes, dbgName(group), {
                 {t = "circle", p = ownPos, r = 40, c = {0.3, 0.9, 0.9, 1}},
                 {t = "text", p = {x = ownPos.x + 50, z = ownPos.z}, s = "DISPERSE", c = {0.3, 0.9, 0.9, 1}},
@@ -11184,7 +11182,6 @@ local function ac_panic(group, ownPos, tgtPos, resume, sa, skill) -- this will m
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the random point on the F10 map (white circles: allowed distance range). Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_panic launched, move randomly"))
     end    
@@ -11210,7 +11207,7 @@ local function ac_panic(group, ownPos, tgtPos, resume, sa, skill) -- this will m
                     np = getRandTerrainPointInCircle(ownPos, AIEN.config.repositionDistance*6, AIEN.config.repositionDistance*3, true)
                 end
                 
-                if markerDebug == true and np then -- [DBG]
+                if AIEN.config.markerDebug == true and np then -- [DBG]
                     pcall(dbgDrawShapes, dbgName(group), {
                         {t = "line", a = ownPos, b = np, c = {1, 0.9, 0, 1}},
                         {t = "circle", p = ownPos, r = AIEN.config.repositionDistance * 3, c = {1, 1, 1, 0.8}, nofill = true, lt = 2},
@@ -11250,7 +11247,6 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: marks the group and the smoke points on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_dropSmoke launched"))
     end    
@@ -11331,7 +11327,7 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
                 end
                 
                 if smoked == true then
-                    if markerDebug == true then -- [DBG]
+                    if AIEN.config.markerDebug == true then -- [DBG]
                         dbgShapes[#dbgShapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
                         dbgShapes[#dbgShapes + 1] = {t = "text", p = {x = ownPos.x + 40, z = ownPos.z}, s = "DROPSMOKE", c = {0.8, 0.8, 0.8, 1}}
                         pcall(dbgDrawShapes, dbgName(group), dbgShapes)
@@ -11361,7 +11357,6 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the chosen point on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_withdraw launched, withdraw"))
     end    
@@ -11404,7 +11399,7 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
         end
 
         if bestPos then 
-            if markerDebug == true then -- [DBG]
+            if AIEN.config.markerDebug == true then -- [DBG]
                 pcall(dbgDrawShapes, dbgName(group), {
                     {t = "line", a = ownPos, b = bestPos, c = {1, 0.9, 0, 1}},
                     {t = "circle", p = bestPos, r = AIEN.config.repositionDistance * 1.5, c = {0.3, 0.6, 1, 1}, nofill = true},
@@ -11470,7 +11465,6 @@ local function ac_attack(group, ownPos, tgtPos, resume, sa, skill) -- this will 
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the line to the enemy on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_attack launched, move toward enemy"))
     end    
@@ -11490,7 +11484,7 @@ local function ac_attack(group, ownPos, tgtPos, resume, sa, skill) -- this will 
             return false
         end
 
-        if markerDebug == true and ownPos then -- [DBG]
+        if AIEN.config.markerDebug == true and ownPos then -- [DBG]
             pcall(dbgDrawShapes, dbgName(group), {
                 {t = "line", a = ownPos, b = tgtPos, c = {1, 0.55, 0, 1}},
                 {t = "circle", p = tgtPos, r = 300, c = {1, 0.55, 0, 1}, nofill = true},
@@ -11558,7 +11552,6 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the 4 search areas, the building clusters found and the chosen one on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_coverBuildings launched"))
     end    
@@ -11681,7 +11674,7 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
                 end
                 local dest = findNearestPoint(ownPos, p1, p2, p3, p4)
                 
-                if markerDebug == true then -- [DBG]
+                if AIEN.config.markerDebug == true then -- [DBG]
                     local shapes = {}
                     local centers = {pos1, pos2, pos3, pos4}
                     local found = {p1, p2, p3, p4}
@@ -11746,7 +11739,7 @@ local function ac_coverBuildings(group, ownPos, tgtPos, resume, sa, skill) -- th
                     return false
                 end                    
             else
-                if markerDebug == true then -- [DBG] nothing found: show the areas that were searched
+                if AIEN.config.markerDebug == true then -- [DBG] nothing found: show the areas that were searched
                     local shapes = {{t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
                                     {t = "text", p = {x = ownPos.x + 20, z = ownPos.z}, s = "COVERBUILDINGS: nessun gruppo di edifici libero dal nemico", c = {1, 0.3, 0.3, 1}}}
                     for _, c in ipairs({pos1, pos2, pos3, pos4}) do
@@ -11778,7 +11771,6 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the supporting group and its destination on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_groundSupport launched, move randomly"))
     end    
@@ -11810,7 +11802,7 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
         end
 
         if AllyGroup and bestTd then 
-            if markerDebug == true and AllyPos then -- [DBG]
+            if AIEN.config.markerDebug == true and AllyPos then -- [DBG]
                 pcall(dbgDrawShapes, dbgName(group), {
                     {t = "line", a = AllyPos, b = ownPos, c = {0.3, 1, 0.3, 1}},
                     {t = "circle", p = AllyPos, r = 40, c = {0.3, 1, 0.3, 1}},
@@ -11850,7 +11842,6 @@ local function ac_coverADS(group, ownPos, tgtPos, resume, sa, skill) -- this wil
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the chosen air defence position on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_coverADS launched"))
     end    
@@ -11880,7 +11871,7 @@ local function ac_coverADS(group, ownPos, tgtPos, resume, sa, skill) -- this wil
         end
 
         if bestPos and bestTd then 
-            if markerDebug == true then -- [DBG]
+            if AIEN.config.markerDebug == true then -- [DBG]
                 pcall(dbgDrawShapes, dbgName(group), {
                     {t = "line", a = ownPos, b = bestPos, c = {0.7, 0.4, 1, 1}},
                     {t = "circle", p = bestPos, r = bestTd * 0.3, c = {0.7, 0.4, 1, 1}, nofill = true},
@@ -11944,7 +11935,6 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
-    local markerDebug = true -- [DBG] true: draws the artillery and the target point on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_fireMissionOnShooter launched, planning"))
     end    
@@ -11961,7 +11951,7 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
                                 og.taskTime = timer.getTime()
                                 og.firePoint = tgtPos
                                 groupfireAtPoint({og.group, tgtPos, 20, "Immediate suppression"})
-                                if markerDebug == true then -- [DBG]
+                                if AIEN.config.markerDebug == true then -- [DBG]
                                     pcall(dbgDrawShapes, dbgName(group), {
                                         {t = "line", a = og.sa.pos, b = tgtPos, c = {1, 0.3, 0.3, 1}, lt = 2},
                                         {t = "circle", p = og.sa.pos, r = 40, c = {0.3, 1, 0.3, 1}},
@@ -12052,7 +12042,6 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     local maxSlope      = 15    -- degrees, steeper candidate points are discarded
     local noCloser      = 20    -- m, a candidate point can't be closer to the shooter than the group is now, minus this value
     local destRadius    = 15    -- m, randomization of the final destination (kept small, the exact point matters)
-    local markerDebug   = true  -- true: every run draws all the candidate points on the F10 map, with the reason each was kept or discarded. Set to false for normal missions
 
     -- optional overrides, used only by test scripts: AIEN.ctTune = {ringMin=, ringMax=, candidates=, maxSlope=, noCloser=}
     if type(AIEN.ctTune) == "table" then
@@ -12065,7 +12054,7 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     -- optional test hook: AIEN.ctDebug(info) receives every candidate point with the reason it was kept or discarded. AIEN.ctDryRun = true: analyse only, nobody moves
     local dbgRecords = {}
     local function dbgReport(result, chosen)
-        if markerDebug == true then
+        if AIEN.config.markerDebug == true then
             local okn, gName = pcall(function() return group:getName() end)
             pcall(ctDrawMarks, okn and gName or "group", {own = ownPos, shooter = tgtPos, cands = dbgRecords, chosen = chosen,
                   tune = {ringMin = ringMin, ringMax = ringMax, candidates = candidates, maxSlope = maxSlope, noCloser = noCloser}})
@@ -12222,7 +12211,6 @@ local function ac_evadeSoft(group, ownPos, tgtPos, resume, sa, skill) -- this wi
     -- sa is the SA table passed from the group DB (not used here)
 
     local fleeDist    = AIEN.config.rndFleeDistance * 0.75 -- m, wanted distance from the current position
-    local markerDebug = true -- true: draws the chosen point on the F10 map (yellow line, circle: green on road, white off road). Set to false for normal missions
 
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_evadeSoft launched"))
@@ -12240,7 +12228,7 @@ local function ac_evadeSoft(group, ownPos, tgtPos, resume, sa, skill) -- this wi
             local delay = getReactionTime(skill)
             timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
 
-            if markerDebug == true then
+            if AIEN.config.markerDebug == true then
                 local okn, gName = pcall(function() return group:getName() end)
                 local col = onRoad and {0, 1, 0, 1} or {1, 1, 1, 1}
                 pcall(dbgDrawShapes, okn and gName or "group", {
@@ -12301,7 +12289,6 @@ local function ac_retreat(group, ownPos, tgtPos, resume, sa, skill) -- this will
 
     local minStartDist = 1000 -- m, the starting point of the ME route is used only if it is farther than this from the group
     local fleeDist     = AIEN.config.rndFleeDistance * 1.2 -- m, distance used when there is no good starting point
-    local markerDebug  = true -- true: draws the chosen point on the F10 map (yellow line, circle: cyan = starting point, white = away from the shooter). Set to false for normal missions
 
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_retreat launched"))
@@ -12334,7 +12321,7 @@ local function ac_retreat(group, ownPos, tgtPos, resume, sa, skill) -- this will
             local delay = getReactionTime(skill)
             timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
 
-            if markerDebug == true then
+            if AIEN.config.markerDebug == true then
                 local okn, gName = pcall(function() return group:getName() end)
                 local col = (kind == "start") and {0, 1, 1, 1} or {1, 1, 1, 1}
                 pcall(dbgDrawShapes, okn and gName or "group", {
@@ -12391,7 +12378,6 @@ local function ac_flank(group, ownPos, tgtPos, resume, sa, skill) -- this will m
     local arriveDist  = 150   -- m, the side point counts as reached within this distance
     local pollEvery   = 10    -- s, how often the arrival is checked
     local stageMax    = 420   -- s, after this time the second stage starts anyway
-    local markerDebug = true  -- true: draws the side point on the F10 map (yellow line to the side point, orange line to the enemy). Set to false for normal missions
 
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_flank launched"))
@@ -12494,7 +12480,7 @@ local function ac_flank(group, ownPos, tgtPos, resume, sa, skill) -- this will m
         timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
         groupGoShoot(group)
 
-        if markerDebug == true then
+        if AIEN.config.markerDebug == true then
             local okn, gName = pcall(function() return group:getName() end)
             pcall(dbgDrawShapes, okn and gName or "group", {
                 {t = "line", a = ownPos, b = fp, c = {1, 0.9, 0, 1}},
