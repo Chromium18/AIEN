@@ -11718,6 +11718,63 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
 end
 
 -- [CT-BEGIN] ac_coverTerrain, added on branch claude/aien-work. To remove it: delete this block, the [11] entry in reactionsDb and the two "[CT]" lines in event_hit (or revert the commit). Search for "[CT" to find all of them.
+-- [CT] map marks used by markerDebug (see ac_coverTerrain). Marks are kept per group, a new run of the same group replaces its old marks.
+local ctMarks = {}
+local ctMarkId = 771000
+local function ctClearMarks(gName) -- no argument: removes the marks of all groups
+    for name, ids in pairs(ctMarks) do
+        if gName == nil or gName == name then
+            for _, id in ipairs(ids) do
+                pcall(trigger.action.removeMark, id)
+            end
+            ctMarks[name] = nil
+        end
+    end
+end
+AIEN.ctClearMarks = ctClearMarks
+
+local function ctDrawMarks(gName, info)
+    ctClearMarks(gName)
+    local ids = {}
+    ctMarks[gName] = ids
+    local function nid()
+        ctMarkId = ctMarkId + 1
+        ids[#ids + 1] = ctMarkId
+        return ctMarkId
+    end
+    local function circle(x, z, radius, line, fill, lineType)
+        pcall(trigger.action.circleToAll, -1, nid(), {x = x, y = 0, z = z}, radius, line, fill, lineType or 1, true)
+    end
+    local function text(x, z, txt, color, size)
+        pcall(trigger.action.textToAll, -1, nid(), {x = x, y = 0, z = z}, color, {0, 0, 0, 0.35}, size or 12, true, txt)
+    end
+    local colors = {surface = {0.5, 0.5, 0.5, 1}, closer = {1, 0.55, 0, 1}, slope = {1, 0.9, 0, 1}, visible = {1, 0, 0, 1}, hidden = {0, 0.85, 0.2, 1}}
+    local labels = {surface = "TERRENO", closer = "PIU' VICINO", slope = "PENDENZA", visible = "VISIBILE", hidden = "NASCOSTO"}
+    local o, s = info.own, info.shooter
+    pcall(trigger.action.lineToAll, -1, nid(), {x = s.x, y = 0, z = s.z}, {x = o.x, y = 0, z = o.z}, {1, 0, 0, 0.8}, 2, true)
+    circle(o.x, o.z, info.tune.ringMin, {1, 1, 1, 0.8}, {0, 0, 0, 0}, 2)
+    circle(o.x, o.z, info.tune.ringMax, {1, 1, 1, 0.8}, {0, 0, 0, 0}, 2)
+    circle(o.x, o.z, 12, {1, 1, 1, 1}, {1, 1, 1, 0.5}, 1)
+    text(o.x + 15, o.z, gName, {1, 1, 1, 1}, 14)
+    circle(s.x, s.z, 25, {1, 0, 0, 1}, {1, 0, 0, 0.5}, 1)
+    text(s.x + 30, s.z, "NEMICO", {1, 0.3, 0.3, 1}, 14)
+    for i, c in ipairs(info.cands) do
+        local col = colors[c.why] or colors.surface
+        circle(c.x, c.z, 8, col, {col[1], col[2], col[3], 0.6}, 1)
+        local txt = i .. " " .. (labels[c.why] or c.why)
+        if c.why == "slope" and c.slope then
+            txt = txt .. " " .. math.floor(c.slope) .. "gr"
+        elseif c.why == "surface" and c.st then
+            txt = txt .. " tipo " .. tostring(c.st)
+        end
+        text(c.x + 10, c.z, txt, col, 10)
+    end
+    if info.chosen then
+        circle(info.chosen.x, info.chosen.z, 20, {0, 1, 0, 1}, {0, 1, 0, 0.3}, 1)
+        text(info.chosen.x + 25, info.chosen.z, "SCELTO", {0, 1, 0, 1}, 16)
+    end
+end
+
 local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group move to a nearby point that the shooter can't see, because of the terrain relief
     -- group is the group subject of the action
     -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter
@@ -11733,6 +11790,7 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     local maxSlope      = 15    -- degrees, steeper candidate points are discarded
     local noCloser      = 20    -- m, a candidate point can't be closer to the shooter than the group is now, minus this value
     local destRadius    = 15    -- m, randomization of the final destination (kept small, the exact point matters)
+    local markerDebug   = true  -- true: every run draws all the candidate points on the F10 map, with the reason each was kept or discarded. Set to false for normal missions
 
     -- optional overrides, used only by test scripts: AIEN.ctTune = {ringMin=, ringMax=, candidates=, maxSlope=, noCloser=}
     if type(AIEN.ctTune) == "table" then
@@ -11745,6 +11803,11 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     -- optional test hook: AIEN.ctDebug(info) receives every candidate point with the reason it was kept or discarded. AIEN.ctDryRun = true: analyse only, nobody moves
     local dbgRecords = {}
     local function dbgReport(result, chosen)
+        if markerDebug == true then
+            local okn, gName = pcall(function() return group:getName() end)
+            pcall(ctDrawMarks, okn and gName or "group", {own = ownPos, shooter = tgtPos, cands = dbgRecords, chosen = chosen,
+                  tune = {ringMin = ringMin, ringMax = ringMax, candidates = candidates, maxSlope = maxSlope, noCloser = noCloser}})
+        end
         if type(AIEN.ctDebug) == "function" then
             pcall(AIEN.ctDebug, {own = ownPos, shooter = tgtPos, cands = dbgRecords, chosen = chosen, result = result,
                                  tune = {ringMin = ringMin, ringMax = ringMax, candidates = candidates, maxSlope = maxSlope, noCloser = noCloser}})
