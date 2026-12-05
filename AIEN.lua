@@ -10989,6 +10989,16 @@ local function ctClearMarks(gName) -- no argument: removes all the marks
 end
 AIEN.ctClearMarks = ctClearMarks
 
+local dbgMarkLife = 60 -- s, the marks disappear after this time (a new drawing for the same name replaces them earlier)
+local function dbgExpire(gName, ids) -- removes the marks after dbgMarkLife, unless they have already been replaced by a newer drawing
+    timer.scheduleFunction(function()
+        if ctMarks[gName] == ids then
+            ctClearMarks(gName)
+        end
+        return nil
+    end, nil, timer.getTime() + dbgMarkLife)
+end
+
 local function dbgName(group) -- group name, or a default if the group can't be read
     local ok, n = pcall(function() return group:getName() end)
     if ok and n then
@@ -11022,6 +11032,7 @@ local function dbgDrawShapes(gName, shapes)
             pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, tostring(gName) .. ": " .. tostring(sh.s)) -- group name first, so it is clear who does what
         end
     end
+    dbgExpire(gName, ids)
 end
 -- [DBG-END]
 
@@ -11929,6 +11940,7 @@ local function ctDrawMarks(gName, info)
         circle(info.chosen.x, info.chosen.z, 20, {0, 1, 0, 1}, {0, 1, 0, 0.3}, 1)
         text(info.chosen.x + 25, info.chosen.z, gName .. ": SCELTO", {0, 1, 0, 1}, 16)
     end
+    dbgExpire(gName, ids)
 end
 
 local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group move to a nearby point that the shooter can't see, because of the terrain relief
