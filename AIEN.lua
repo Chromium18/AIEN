@@ -11952,6 +11952,73 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
 end
 -- [CT-END]
 
+-- [HX-BEGIN] helpers shared by the reactions ac_retreat, ac_evadeSoft and ac_flank (branch claude/aien-work). If you remove those reactions, this block can go too.
+-- draws a list of simple shapes on the F10 map for a group, replacing the previous marks of the same group (same bookkeeping as the coverTerrain markers). Used only when a reaction's markerDebug is true.
+-- shapes: {t="line", a=vec3, b=vec3, c=color}, {t="circle", p=vec3, r=radius, c=color}, {t="text", p=vec3, s=text, c=color}
+local function dbgDrawShapes(gName, shapes)
+    ctClearMarks(gName)
+    local ids = {}
+    ctMarks[gName] = ids
+    local function nid()
+        ctMarkId = ctMarkId + 1
+        ids[#ids + 1] = ctMarkId
+        return ctMarkId
+    end
+    for _, sh in ipairs(shapes) do
+        local c = sh.c or {1, 1, 1, 1}
+        if sh.t == "line" then
+            pcall(trigger.action.lineToAll, -1, nid(), {x = sh.a.x, y = 0, z = sh.a.z}, {x = sh.b.x, y = 0, z = sh.b.z}, c, sh.lt or 1, true)
+        elseif sh.t == "circle" then
+            pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, {c[1], c[2], c[3], 0.3}, 1, true)
+        elseif sh.t == "text" then
+            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, sh.s)
+        end
+    end
+end
+
+-- looks for a point that is away from tgtPos, in a fan of +-50 degrees around the direction "from the shooter through the group".
+-- dist: wanted distance in m (randomized 80%-120%). preferRoad: when true, candidate points snap to a road within 300 m, and road points are preferred.
+-- returns the best point (vec3) and a boolean (true if it is on a road), or nil if no valid land point was found.
+local function getAwayPoint(ownPos, tgtPos, dist, preferRoad)
+    local dx = ownPos.x - tgtPos.x
+    local dz = ownPos.z - tgtPos.z
+    local len = math.sqrt(dx * dx + dz * dz)
+    if len < 1 then
+        local a = 2 * math.pi * math.random()
+        dx, dz = math.cos(a), math.sin(a)
+    else
+        dx, dz = dx / len, dz / len
+    end
+    local best, bestRoad, bestScore = nil, false, nil
+    for i = 0, 11 do
+        local off = math.rad(-50 + 100 * i / 11)
+        local ca, sa = math.cos(off), math.sin(off)
+        local rx = dx * ca - dz * sa
+        local rz = dx * sa + dz * ca
+        local d = dist * (0.8 + 0.4 * math.random())
+        local x = ownPos.x + rx * d
+        local z = ownPos.z + rz * d
+        local onRoad = false
+        if preferRoad == true then
+            local okR, qx, qz = pcall(land.getClosestPointOnRoads, 'roads', x, z)
+            if okR and qx and qz and math.sqrt((qx - x) ^ 2 + (qz - z) ^ 2) < 300 then
+                x, z = qx, qz
+                onRoad = true
+            end
+        end
+        local st = land.getSurfaceType({x = x, y = z})
+        if st == 1 or st == 4 then
+            local p = {x = x, y = land.getHeight({x = x, y = z}), z = z}
+            local score = math.sqrt((p.x - tgtPos.x) ^ 2 + (p.z - tgtPos.z) ^ 2) + (onRoad and 1500 or 0)
+            if not bestScore or score > bestScore then
+                best, bestRoad, bestScore = p, onRoad, score
+            end
+        end
+    end
+    return best, bestRoad
+end
+-- [HX-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
