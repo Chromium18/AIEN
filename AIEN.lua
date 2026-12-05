@@ -12019,6 +12019,84 @@ local function getAwayPoint(ownPos, tgtPos, dist, preferRoad)
 end
 -- [HX-END]
 
+-- [ES-BEGIN] ac_evadeSoft, added on branch claude/aien-work. Unarmed vehicles (class LOGI) drive away from the shooter, preferably along a road. To remove it: delete this block, the [13] entry in reactionsDb and the "[ES]" lines in event_hit. Search for "[ES" to find all of them.
+local function ac_evadeSoft(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group to run away from the shooter, on a road if there is one close
+    -- group is the group subject of the action
+    -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter
+    -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
+    -- sa is the SA table passed from the group DB (not used here)
+
+    local fleeDist    = AIEN.config.rndFleeDistance * 0.75 -- m, wanted distance from the current position
+    local markerDebug = true -- true: draws the chosen point on the F10 map (yellow line, circle: green on road, white off road). Set to false for normal missions
+
+    if AIEN.config.AIEN_debugProcessDetail then
+        env.info((tostring(ModuleName) .. ", ac_evadeSoft launched"))
+    end
+
+    if group and group:isExist() and ownPos and ownPos.x and ownPos.z and tgtPos and tgtPos.x and tgtPos.z then
+        local dest, onRoad = getAwayPoint(ownPos, tgtPos, fleeDist, true)
+
+        if dest then
+            local funcDoAction = function()
+                if group:isExist() then
+                    moveToPoint(group, dest, 60, 1, onRoad)
+                end
+            end
+            local delay = getReactionTime(skill)
+            timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
+
+            if markerDebug == true then
+                local okn, gName = pcall(function() return group:getName() end)
+                local col = onRoad and {0, 1, 0, 1} or {1, 1, 1, 1}
+                pcall(dbgDrawShapes, okn and gName or "group", {
+                    {t = "line", a = ownPos, b = dest, c = {1, 0.9, 0, 1}},
+                    {t = "line", a = tgtPos, b = ownPos, c = {1, 0, 0, 0.8}, lt = 2},
+                    {t = "circle", p = dest, r = 40, c = col},
+                    {t = "text", p = {x = dest.x + 45, z = dest.z}, s = onRoad and "FUGA (strada)" or "FUGA (fuori strada)", c = col},
+                    {t = "circle", p = tgtPos, r = 25, c = {1, 0, 0, 1}},
+                })
+            end
+
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_evadeSoft group planned reaction, on road " .. tostring(onRoad)))
+            end
+
+            if resume then
+                local destination = nil
+                local points = getMEroute(group)
+                if points and #points > 1 then
+                    local data = points[#points]
+                    if data and type(data) == "table" then
+                        destination = { x = data.x, y = land.getHeight({x = data.x, y = data.y}), z = data.y}
+                    end
+                end
+                if not destination then
+                    destination = ownPos
+                end
+                local funcresumeRoute = function()
+                    if group:isExist() then
+                        moveToPoint(group, destination, 200, 10)
+                    end
+                end
+                timer.scheduleFunction(funcresumeRoute, nil, timer.getTime() + aie_random(600, 900))
+            end
+
+            return true
+        else
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_evadeSoft return false, no valid point found"))
+            end
+            return false
+        end
+    else
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_evadeSoft return false due to missing variable"))
+        end
+        return false
+    end
+end
+-- [ES-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
@@ -12688,7 +12766,7 @@ local reactionsDb = {
     },
     -- [CT-BEGIN] ac_coverTerrain scoring. Index 11 on purpose: event_hit removes actions by number, so new ones go at the end.
     -- With the default config (skill_action_const = false) the limit is skill*2: Average (4) sees up to 8, so it does NOT get this action; Good and above do.
-    -- If you ever uncomment the ac_airSupport block below, give it index 12.
+    -- If you ever uncomment the ac_airSupport block below, give it index 15 (12, 13 and 14 are taken by ac_retreat, ac_evadeSoft and ac_flank).
     [11]    = { -- ac_coverTerrain
         ["name"] = "ac_coverTerrain",
         ["ac_function"] = ac_coverTerrain,
@@ -12756,6 +12834,21 @@ local reactionsDb = {
         },
     },
     -- [CT-END]
+    -- [ES-BEGIN] ac_evadeSoft scoring. Index 13. Flat high value: the action is only offered to LOGI groups (see the [ES] lines in event_hit), and for them it must win. It is also exempt from the skill filter.
+    [13]    = { -- ac_evadeSoft
+        ["name"] = "ac_evadeSoft",
+        ["ac_function"] = ac_evadeSoft,
+        ["message"] = "Unarmed vehicles are leaving the area, away from the shooter.",
+        ["resume"] = true,
+        ["w_cat"] = { [0] = 5.5, [1] = 5.5, [2] = 5.5, [3] = 5.5 },
+        ["s_cat"] = { [0] = 5.5, [1] = 5.5, [2] = 5.5, [3] = 5.5, [4] = 5.5 },
+        ["s_indirect"] = { [0] = 5.5, [1] = 5.5 },
+        ["s_close"] = { [0] = 5.5, [1] = 5.5 },
+        ["s_fireMis"] = { [0] = 5.5, [1] = 5.5 },
+        ["o_cls"] = { ["MBT"] = 5.5, ["ATGM"] = 5.5, ["MLRS"] = 5.5, ["ARTY"] = 5.5, ["MISSILE"] = 5.5, ["MANPADS"] = 5.5, ["SHORAD"] = 5.5, ["AAA"] = 5.5, ["SAM"] = 5.5, ["IF5.5"] = 5.5, ["APC"] = 5.5, ["RECCE"] = 5.5, ["LOGI"] = 5.5, ["INF"] = 5.5, ["UNKN"] = 5.5, ["ARBN"] = 5.5 },
+        ["s_cls"] = { ["MBT"] = 5.5, ["ATGM"] = 5.5, ["MLRS"] = 5.5, ["ARTY"] = 5.5, ["MISSILE"] = 5.5, ["MANPADS"] = 5.5, ["SHORAD"] = 5.5, ["AAA"] = 5.5, ["SAM"] = 5.5, ["IF5.5"] = 5.5, ["APC"] = 5.5, ["RECCE"] = 5.5, ["LOGI"] = 5.5, ["INF"] = 5.5, ["UNKN"] = 5.5, ["ARBN"] = 5.5 },
+    },
+    -- [ES-END]
     -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
     --[[
     [11] 	= {
@@ -14332,6 +14425,11 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                     if s_indirect == 1 then -- [CT] shooter is indirect fire: the line of sight to it is not what matters
                                         av_ac[11] = nil -- remove coverTerrain
                                     end
+                                    if db_group.class == "LOGI" then -- [ES] unarmed logistic groups run away, they don't attack
+                                        av_ac[6] = nil -- remove attack
+                                    else
+                                        av_ac[13] = nil -- remove evadeSoft, only for logistic groups
+                                    end
                                     if not unit:hasAttribute("Armored vehicles") then
                                         av_ac[4] = nil -- remove drop smoke
                                     end
@@ -14343,7 +14441,7 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                     end
 
                                     for aSk, action in pairs(av_ac) do
-                                        if aSk > filter then
+                                        if aSk > filter and aSk ~= 13 then -- [ES] evadeSoft (13) is not limited by skill
                                             av_ac[aSk] = nil
                                         end
                                     end
