@@ -11059,12 +11059,19 @@ local function ac_disperse(group, ownPos, tgtPos, resume, sa, skill) -- basicall
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: marks the group on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_disperse launched, move randomly"))
     end    
     
     if group then
         groupAllowDisperse(group)
+        if markerDebug == true and ownPos then -- [DBG]
+            pcall(dbgDrawShapes, dbgName(group), {
+                {t = "circle", p = ownPos, r = 40, c = {0.3, 0.9, 0.9, 1}},
+                {t = "text", p = {x = ownPos.x + 50, z = ownPos.z}, s = "DISPERSE", c = {0.3, 0.9, 0.9, 1}},
+            })
+        end
         return true
     else
         return false
