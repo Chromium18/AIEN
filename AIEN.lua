@@ -119,6 +119,7 @@ AIEN.config.proxyBuildingDistance			  = 4000              -- m, if buildings are
 AIEN.config.proxyUnitsDistance                = 5000              -- m, if units are within this distance value, they are considered "close"
 AIEN.config.supportDistance					  = 8000			  -- m, maximum distance for evaluating support or cover movements when under attack
 AIEN.config.withrawDist                       = 15000             -- m, maximum distance for withdraw manoeuvre nearby a friendly support unit
+AIEN.config.withdrawAwayDist                  = 5000              -- m, [WD] withdraw when no friendly group is available in the right direction: the group moves about this far away from the shooter (randomized 80%-120%)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
 
 -- [CB] Optional hook for mission designers. In your own mission script (loaded AFTER AIEN) define:
@@ -11367,6 +11368,7 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
     
     if group and ownPos then
         local bestPos = nil
+        local awayKind = false -- [WD] true when the destination is just a point away from the shooter
         local maxDist = AIEN.config.withrawDist
         for _, og in pairs(groundgroupsDb) do
             if og.coa == group:getCoalition() then
@@ -11380,7 +11382,8 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
                             if AIEN.config.AIEN_debugProcessDetail == true then
                                 env.info((tostring(ModuleName) .. ", ac_withdraw d " .. tostring(d)))
                             end
-                            if d and d < maxDist and d > 2000 then
+                            -- [WD] a friendly group is a destination only if going there doesn't mean moving toward the shooter (angle of at least 90 degrees from the shooter direction) and it isn't nearer to the shooter than we are now
+                            if d and d < maxDist and d > 2000 and (not tgtPos or ((p.x - ownPos.x) * (tgtPos.x - ownPos.x) + (p.z - ownPos.z) * (tgtPos.z - ownPos.z) <= 0 and getDist(p, tgtPos) >= getDist(ownPos, tgtPos))) then
                                 bestPos = p
                                 maxDist = d
                                 --break -- just the first one available
@@ -11391,12 +11394,21 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
             end
         end
 
+        -- [WD] no friendly group available in the right direction: just move away from the shooter
+        if not bestPos and tgtPos then
+            local ap = getAwayPoint(ownPos, tgtPos, AIEN.config.withdrawAwayDist, true)
+            if ap then
+                bestPos = ap
+                awayKind = true
+            end
+        end
+
         if bestPos then 
             if markerDebug == true then -- [DBG]
                 pcall(dbgDrawShapes, dbgName(group), {
                     {t = "line", a = ownPos, b = bestPos, c = {1, 0.9, 0, 1}},
                     {t = "circle", p = bestPos, r = AIEN.config.repositionDistance * 1.5, c = {0.3, 0.6, 1, 1}, nofill = true},
-                    {t = "text", p = {x = bestPos.x + 60, z = bestPos.z}, s = "WITHDRAW (gruppo amico)", c = {0.3, 0.6, 1, 1}},
+                    {t = "text", p = {x = bestPos.x + 60, z = bestPos.z}, s = awayKind and "WITHDRAW (lontano dal nemico)" or "WITHDRAW (gruppo amico)", c = {0.3, 0.6, 1, 1}},
                     {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
                 })
             end
