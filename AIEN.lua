@@ -10973,6 +10973,58 @@ end
 --]]--
 
 
+-- [DBG-BEGIN] map marks used by the markerDebug variable of the reactions (branch claude/aien-work). Marks are kept per name, a new drawing with the same name replaces the old marks.
+-- Used only when the markerDebug local of a reaction is true. To remove the visual debug: set markerDebug = false in each reaction, or delete the "[DBG]" lines and this block.
+local ctMarks = {}
+local ctMarkId = 771000
+local function ctClearMarks(gName) -- no argument: removes all the marks
+    for name, ids in pairs(ctMarks) do
+        if gName == nil or gName == name then
+            for _, id in ipairs(ids) do
+                pcall(trigger.action.removeMark, id)
+            end
+            ctMarks[name] = nil
+        end
+    end
+end
+AIEN.ctClearMarks = ctClearMarks
+
+local function dbgName(group) -- group name, or a default if the group can't be read
+    local ok, n = pcall(function() return group:getName() end)
+    if ok and n then
+        return n
+    end
+    return "group"
+end
+
+-- draws a list of simple shapes on the F10 map
+-- shapes: {t="line", a=vec3, b=vec3, c=color, lt=lineType}, {t="circle", p=vec3, r=radius, c=color, nofill=true}, {t="text", p=vec3, s=text, c=color}
+local function dbgDrawShapes(gName, shapes)
+    ctClearMarks(gName)
+    local ids = {}
+    ctMarks[gName] = ids
+    local function nid()
+        ctMarkId = ctMarkId + 1
+        ids[#ids + 1] = ctMarkId
+        return ctMarkId
+    end
+    for _, sh in ipairs(shapes) do
+        local c = sh.c or {1, 1, 1, 1}
+        if sh.t == "line" then
+            pcall(trigger.action.lineToAll, -1, nid(), {x = sh.a.x, y = 0, z = sh.a.z}, {x = sh.b.x, y = 0, z = sh.b.z}, c, sh.lt or 1, true)
+        elseif sh.t == "circle" then
+            local fill = {c[1], c[2], c[3], 0.3}
+            if sh.nofill then
+                fill = {0, 0, 0, 0}
+            end
+            pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, fill, sh.lt or 1, true)
+        elseif sh.t == "text" then
+            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, sh.s)
+        end
+    end
+end
+-- [DBG-END]
+
 local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-explanatory
     -- doesn't stop a moving group, it simply set its speed as fast as possible. If the group is stationary, it does nothing
     if AIEN.config.AIEN_debugProcessDetail then
@@ -11727,21 +11779,6 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
 end
 
 -- [CT-BEGIN] ac_coverTerrain, added on branch claude/aien-work. To remove it: delete this block, the [11] entry in reactionsDb and the two "[CT]" lines in event_hit (or revert the commit). Search for "[CT" to find all of them.
--- [CT] map marks used by markerDebug (see ac_coverTerrain). Marks are kept per group, a new run of the same group replaces its old marks.
-local ctMarks = {}
-local ctMarkId = 771000
-local function ctClearMarks(gName) -- no argument: removes the marks of all groups
-    for name, ids in pairs(ctMarks) do
-        if gName == nil or gName == name then
-            for _, id in ipairs(ids) do
-                pcall(trigger.action.removeMark, id)
-            end
-            ctMarks[name] = nil
-        end
-    end
-end
-AIEN.ctClearMarks = ctClearMarks
-
 local function ctDrawMarks(gName, info)
     ctClearMarks(gName)
     local ids = {}
@@ -11962,29 +11999,6 @@ end
 -- [CT-END]
 
 -- [HX-BEGIN] helpers shared by the reactions ac_retreat, ac_evadeSoft and ac_flank (branch claude/aien-work). If you remove those reactions, this block can go too.
--- draws a list of simple shapes on the F10 map for a group, replacing the previous marks of the same group (same bookkeeping as the coverTerrain markers). Used only when a reaction's markerDebug is true.
--- shapes: {t="line", a=vec3, b=vec3, c=color}, {t="circle", p=vec3, r=radius, c=color}, {t="text", p=vec3, s=text, c=color}
-local function dbgDrawShapes(gName, shapes)
-    ctClearMarks(gName)
-    local ids = {}
-    ctMarks[gName] = ids
-    local function nid()
-        ctMarkId = ctMarkId + 1
-        ids[#ids + 1] = ctMarkId
-        return ctMarkId
-    end
-    for _, sh in ipairs(shapes) do
-        local c = sh.c or {1, 1, 1, 1}
-        if sh.t == "line" then
-            pcall(trigger.action.lineToAll, -1, nid(), {x = sh.a.x, y = 0, z = sh.a.z}, {x = sh.b.x, y = 0, z = sh.b.z}, c, sh.lt or 1, true)
-        elseif sh.t == "circle" then
-            pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, {c[1], c[2], c[3], 0.3}, 1, true)
-        elseif sh.t == "text" then
-            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, sh.s)
-        end
-    end
-end
-
 -- looks for a point that is away from tgtPos, in a fan of +-50 degrees around the direction "from the shooter through the group".
 -- dist: wanted distance in m (randomized 80%-120%). preferRoad: when true, candidate points snap to a road within 300 m, and road points are preferred.
 -- returns the best point (vec3) and a boolean (true if it is on a road), or nil if no valid land point was found.
