@@ -12097,6 +12097,90 @@ local function ac_evadeSoft(group, ownPos, tgtPos, resume, sa, skill) -- this wi
 end
 -- [ES-END]
 
+-- [RT-BEGIN] ac_retreat, added on branch claude/aien-work. The group pulls back (to its mission starting point, or away from the shooter) when low on ammo or with heavy losses. To remove it: delete this block, the [12] entry in reactionsDb and the "[RT]" lines in event_hit. Search for "[RT" to find all of them.
+local function ac_retreat(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group to fall back to the rear, whatever the reason (the condition low ammo / losses is checked in event_hit)
+    -- group is the group subject of the action
+    -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter
+    -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no (this action uses false: the group stays in the rear)
+    -- sa is the SA table passed from the group DB (not used here)
+
+    local minStartDist = 1000 -- m, the starting point of the ME route is used only if it is farther than this from the group
+    local fleeDist     = AIEN.config.rndFleeDistance * 1.2 -- m, distance used when there is no good starting point
+    local markerDebug  = true -- true: draws the chosen point on the F10 map (yellow line, circle: cyan = starting point, white = away from the shooter). Set to false for normal missions
+
+    if AIEN.config.AIEN_debugProcessDetail then
+        env.info((tostring(ModuleName) .. ", ac_retreat launched"))
+    end
+
+    if group and group:isExist() and ownPos and ownPos.x and ownPos.z and tgtPos and tgtPos.x and tgtPos.z then
+        local dest = nil
+        local kind = "away"
+
+        -- first choice: where the group started, if it is far enough and not nearer to the shooter than the group is now
+        local points = getMEroute(group)
+        if points and points[1] and type(points[1]) == "table" and points[1].x and points[1].y then
+            local sp = {x = points[1].x, y = land.getHeight({x = points[1].x, y = points[1].y}), z = points[1].y}
+            if getDist(sp, ownPos) > minStartDist and getDist(sp, tgtPos) >= getDist(ownPos, tgtPos) then
+                dest = sp
+                kind = "start"
+            end
+        end
+        -- second choice: away from the shooter
+        if not dest then
+            dest = getAwayPoint(ownPos, tgtPos, fleeDist, true)
+        end
+
+        if dest then
+            local funcDoAction = function()
+                if group:isExist() then
+                    moveToPoint(group, dest, AIEN.config.repositionDistance * 0.5, 1, false)
+                end
+            end
+            local delay = getReactionTime(skill)
+            timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
+
+            if markerDebug == true then
+                local okn, gName = pcall(function() return group:getName() end)
+                local col = (kind == "start") and {0, 1, 1, 1} or {1, 1, 1, 1}
+                pcall(dbgDrawShapes, okn and gName or "group", {
+                    {t = "line", a = ownPos, b = dest, c = {1, 0.9, 0, 1}},
+                    {t = "line", a = tgtPos, b = ownPos, c = {1, 0, 0, 0.8}, lt = 2},
+                    {t = "circle", p = dest, r = 40, c = col},
+                    {t = "text", p = {x = dest.x + 45, z = dest.z}, s = (kind == "start") and "RITIRATA (punto di partenza)" or "RITIRATA (lontano dal nemico)", c = col},
+                    {t = "circle", p = tgtPos, r = 25, c = {1, 0, 0, 1}},
+                })
+            end
+
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_retreat group planned reaction, destination: " .. kind))
+            end
+
+            if resume then
+                -- not used by default (reactionsDb has resume = false for this action), kept for consistency with the other reactions
+                local funcresumeRoute = function()
+                    if group:isExist() then
+                        moveToPoint(group, ownPos, 200, 10)
+                    end
+                end
+                timer.scheduleFunction(funcresumeRoute, nil, timer.getTime() + aie_random(900, 1200))
+            end
+
+            return true
+        else
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_retreat return false, no valid point found"))
+            end
+            return false
+        end
+    else
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_retreat return false due to missing variable"))
+        end
+        return false
+    end
+end
+-- [RT-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
@@ -12834,6 +12918,22 @@ local reactionsDb = {
         },
     },
     -- [CT-END]
+    -- [RT-BEGIN] ac_retreat scoring. Index 12. Flat high value: the action is only offered when the group is low on ammo or has lost half of its units (see the [RT] lines in event_hit), and then it must win.
+    -- The best score of the older actions is 28 (fireMissionOnShooter), this one is 35.
+    [12]    = { -- ac_retreat
+        ["name"] = "ac_retreat",
+        ["ac_function"] = ac_retreat,
+        ["message"] = "We're pulling back: low on ammunition or heavy losses.",
+        ["resume"] = false,
+        ["w_cat"] = { [0] = 5, [1] = 5, [2] = 5, [3] = 5 },
+        ["s_cat"] = { [0] = 5, [1] = 5, [2] = 5, [3] = 5, [4] = 5 },
+        ["s_indirect"] = { [0] = 5, [1] = 5 },
+        ["s_close"] = { [0] = 5, [1] = 5 },
+        ["s_fireMis"] = { [0] = 5, [1] = 5 },
+        ["o_cls"] = { ["MBT"] = 5, ["ATGM"] = 5, ["MLRS"] = 5, ["ARTY"] = 5, ["MISSILE"] = 5, ["MANPADS"] = 5, ["SHORAD"] = 5, ["AAA"] = 5, ["SAM"] = 5, ["IF5"] = 5, ["APC"] = 5, ["RECCE"] = 5, ["LOGI"] = 5, ["INF"] = 5, ["UNKN"] = 5, ["ARBN"] = 5 },
+        ["s_cls"] = { ["MBT"] = 5, ["ATGM"] = 5, ["MLRS"] = 5, ["ARTY"] = 5, ["MISSILE"] = 5, ["MANPADS"] = 5, ["SHORAD"] = 5, ["AAA"] = 5, ["SAM"] = 5, ["IF5"] = 5, ["APC"] = 5, ["RECCE"] = 5, ["LOGI"] = 5, ["INF"] = 5, ["UNKN"] = 5, ["ARBN"] = 5 },
+    },
+    -- [RT-END]
     -- [ES-BEGIN] ac_evadeSoft scoring. Index 13. Flat high value: the action is only offered to LOGI groups (see the [ES] lines in event_hit), and for them it must win. It is also exempt from the skill filter.
     [13]    = { -- ac_evadeSoft
         ["name"] = "ac_evadeSoft",
@@ -14424,6 +14524,16 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                     end
                                     if s_indirect == 1 then -- [CT] shooter is indirect fire: the line of sight to it is not what matters
                                         av_ac[11] = nil -- remove coverTerrain
+                                    end
+                                    do -- [RT] retreat is offered only to a group that is low on ammo, or that has lost half or more of its units
+                                        local rtLoss = false
+                                        local rtIni = group:getInitialSize()
+                                        if rtIni and rtIni > 0 and group:getSize() / rtIni <= 0.5 then
+                                            rtLoss = true
+                                        end
+                                        if not (db_group.sa and db_group.sa.low_ammo == true) and not rtLoss then
+                                            av_ac[12] = nil -- remove retreat
+                                        end
                                     end
                                     if db_group.class == "LOGI" then -- [ES] unarmed logistic groups run away, they don't attack
                                         av_ac[6] = nil -- remove attack
