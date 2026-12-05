@@ -121,6 +121,14 @@ AIEN.config.proxyUnitsDistance                = 5000              -- m, if units
 AIEN.config.supportDistance					  = 8000			  -- m, maximum distance for evaluating support or cover movements when under attack
 AIEN.config.withrawDist                       = 15000             -- m, maximum distance for withdraw manoeuvre nearby a friendly support unit
 AIEN.config.withdrawAwayDist                  = 5000              -- m, [WD] withdraw when no friendly group is available in the right direction: the group moves about this far away from the shooter (randomized 80%-120%)
+AIEN.config.airSupport                        = false             -- [AS] true: a group attacked by an armored ground shooter can call 2 attack helicopters from the nearest airbase of its coalition (needs them in the airbase warehouse). It creates new groups in the mission, so it is off by default
+AIEN.config.airSupportMinRange                = 5000              -- m, [AS] airbases closer than this to the group under attack are not used
+AIEN.config.airSupportMaxRange                = 60000             -- m, [AS] airbases farther than this are not used
+AIEN.config.airSupportCooldown                = 1200              -- s, [AS] minimum time between two air support requests of the same coalition
+AIEN.config.airSupportMaxActive               = 2                 -- [AS] maximum number of air support helicopter groups alive at the same time for a coalition
+AIEN.config.airSupportZoneRadius              = 3000              -- m, [AS] radius of the area around the shooter where the helicopters hunt armored vehicles
+AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
+AIEN.config.airSupportNeedWarehouse           = true              -- [AS] true: only helicopters present in the airbase warehouse are used. false: warehouse not checked (standard list of attack helicopters of the right family)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
 
 -- [CB] Optional hook for mission designers. In your own mission script (loaded AFTER AIEN) define:
@@ -12525,6 +12533,337 @@ local function ac_flank(group, ownPos, tgtPos, resume, sa, skill) -- this will m
 end
 -- [FL-END]
 
+-- [AS-BEGIN] ac_airSupport, added on branch claude/aien-work. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
+-- (between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
+-- It is OFF by default (AIEN.config.airSupport = false): it creates new groups in the mission. To remove it: delete this block, the [15] entry in reactionsDb, the "[AS]" lines in event_hit and the airSupport* lines in the config area. Search for "[AS" to find all of them.
+local ac_airSupport
+do
+    -- countries that fly eastern helicopters (Mi-xx, Ka-xx); every other country gets western ones (AH-xx, OH-xx, SA342...). Helicopters of the other family are never picked.
+    local asEast = {}
+    for _, n in ipairs({"RUSSIA", "UKRAINE", "BELARUS", "ABKHAZIA", "SOUTH_OSETIA", "GEORGIA", "KAZAKHSTAN", "CHINA", "SYRIA", "IRAN", "IRAQ", "NORTH_KOREA", "INSURGENTS", "CUBA", "SERBIA", "BULGARIA", "CZECH_REPUBLIC", "HUNGARY", "SLOVAKIA", "POLAND"}) do
+        if country and country.id and country.id[n] then
+            asEast[country.id[n]] = true
+        end
+    end
+    -- preference between the helicopters available in the warehouse (higher = preferred), unknown types get 3
+    local asRank = {["Mi-28N"] = 10, ["AH-64D_BLK_II"] = 10, ["Ka-50_3"] = 9, ["Ka-50"] = 8, ["AH-64A"] = 8, ["Mi-24P"] = 7, ["AH-1W"] = 7, ["Mi-24V"] = 6, ["SA342M"] = 5, ["OH-58D"] = 4}
+    -- used only when AIEN.config.airSupportNeedWarehouse is false (the warehouse is not checked): the helicopter types to try
+    local asFallback = {east = {"Mi-28N", "Ka-50_3", "Ka-50", "Mi-24P", "Mi-24V"}, west = {"AH-64D_BLK_II", "AH-1W", "AH-64A"}}
+
+    local function family(typeName)
+        if string.match(typeName, "^Mi%-") or string.match(typeName, "^Ka%-") then
+            return "east"
+        end
+        return "west"
+    end
+
+    -- attack helicopter types in a warehouse inventory, with at least 2 available, only of the family of the country, best first
+    local function heliTypes(inv, countryId)
+        local fam = asEast[countryId] and "east" or "west"
+        local out = {}
+        if AIEN.config.airSupportNeedWarehouse == false then
+            for _, tn in ipairs(asFallback[fam]) do
+                out[#out + 1] = {t = tn, n = 1000000, r = asRank[tn] or 3}
+            end
+        elseif inv and type(inv.aircraft) == "table" then
+            for tn, cnt in pairs(inv.aircraft) do
+                if type(tn) == "string" and type(cnt) == "number" and cnt >= 2 and family(tn) == fam then
+                    local okd, desc = pcall(Unit.getDescByName, tn)
+                    if okd and type(desc) == "table" and type(desc.attributes) == "table" and desc.attributes["Attack helicopters"] then
+                        out[#out + 1] = {t = tn, n = cnt, r = asRank[tn] or 3}
+                    end
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.r > b.r end)
+        return out
+    end
+
+    -- weapons loadout: DCS needs it in the group table, so it is copied from a helicopter of the same type that is already in the mission file (same coalition first)
+    local function findPayload(typeName, coaName)
+        local other = nil
+        if env.mission and env.mission.coalition then
+            for coa_name, coa_data in pairs(env.mission.coalition) do
+                if type(coa_data) == "table" and type(coa_data.country) == "table" then
+                    for _, cd in pairs(coa_data.country) do
+                        if type(cd) == "table" and type(cd.helicopter) == "table" and type(cd.helicopter.group) == "table" then
+                            for _, gd in pairs(cd.helicopter.group) do
+                                for _, ud in pairs(gd.units or {}) do
+                                    if ud.type == typeName and type(ud.payload) == "table" and type(ud.payload.pylons) == "table" and next(ud.payload.pylons) then
+                                        if coa_name == coaName then
+                                            return ud.payload
+                                        end
+                                        other = other or ud.payload
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return other
+    end
+
+    ac_airSupport = function(group, ownPos, tgtPos, resume, sa, skill) -- this will call for 2 attack helicopters from the nearest suitable airbase
+        -- group is the group subject of the action
+        -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter (the helicopters hunt armored vehicles around it)
+        -- resume is not used, sa is not used
+        local cfg = AIEN.config
+        AIEN.airSupportState = AIEN.airSupportState or {last = {}, active = {}, counter = 0}
+        local st = AIEN.airSupportState
+        local force = (AIEN.airSupportTestForce == true) -- test only: ignores cooldown and maximum active missions
+
+        local function fail(reason)
+            AIEN.airSupportLastReason = reason
+            if cfg.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_airSupport return false: " .. tostring(reason)))
+            end
+            return false
+        end
+
+        if not (group and group:isExist() and ownPos and ownPos.x and ownPos.z and tgtPos and tgtPos.x and tgtPos.z) then
+            return fail("missing variables")
+        end
+
+        local coa = group:getCoalition()
+        local coaName = (coa == coalition.side.RED) and "red" or "blue"
+        local now = timer.getTime()
+
+        -- forget the finished missions
+        local alive = {}
+        for _, gn in ipairs(st.active[coa] or {}) do
+            local g = Group.getByName(gn)
+            if g and g:isExist() then
+                alive[#alive + 1] = gn
+            end
+        end
+        st.active[coa] = alive
+        if not force then
+            if st.last[coa] and (now - st.last[coa]) < cfg.airSupportCooldown then
+                return fail("cooldown, next request possible in " .. tostring(math.floor(cfg.airSupportCooldown - (now - st.last[coa]))) .. " s")
+            end
+            if #alive >= cfg.airSupportMaxActive then
+                return fail("already " .. tostring(#alive) .. " air support missions active for this coalition")
+            end
+        end
+
+        -- countries to try: the one of the group under attack first, then the other ones of the coalition
+        local hitCountry = nil
+        local okc, cid = pcall(function() return group:getUnit(1):getCountry() end)
+        if okc and cid then
+            hitCountry = cid
+        end
+        local countries = {}
+        if hitCountry then
+            countries[1] = hitCountry
+        end
+        local okl, clist = pcall(coalition.getCountries, coa)
+        if okl and type(clist) == "table" then
+            for _, c in ipairs(clist) do
+                if c ~= hitCountry then
+                    countries[#countries + 1] = c
+                end
+            end
+        end
+        if #countries == 0 then
+            return fail("no country found for the coalition")
+        end
+
+        -- airbases of the coalition, nearest first
+        local okb, bases = pcall(coalition.getAirbases, coa)
+        if not okb or type(bases) ~= "table" or #bases == 0 then
+            return fail("no airbase for the coalition")
+        end
+        local list = {}
+        local shapes = {}
+        for _, ab in ipairs(bases) do
+            if ab and ab:isExist() then
+                local pt = ab:getPoint()
+                local d = math.sqrt((pt.x - ownPos.x) ^ 2 + (pt.z - ownPos.z) ^ 2)
+                local desc = ab:getDesc()
+                local cat = desc and desc.category
+                local entry = {ab = ab, pt = pt, d = d, name = ab:getName()}
+                if cat ~= nil and cat ~= 0 then
+                    entry.why = "non e' un aeroporto"
+                elseif d < cfg.airSupportMinRange then
+                    entry.why = "troppo vicino (< " .. tostring(math.floor(cfg.airSupportMinRange / 1000)) .. " km)"
+                elseif d > cfg.airSupportMaxRange then
+                    entry.why = "troppo lontano (> " .. tostring(math.floor(cfg.airSupportMaxRange / 1000)) .. " km)"
+                end
+                list[#list + 1] = entry
+            end
+        end
+        table.sort(list, function(a, b) return a.d < b.d end)
+
+        local chosen = nil
+        for _, e in ipairs(list) do
+            if not e.why and not chosen then
+                -- warehouse
+                local inv = nil
+                if cfg.airSupportNeedWarehouse ~= false then
+                    local okw, wh = pcall(function() return e.ab:getWarehouse() end)
+                    if okw and wh then
+                        local oki, i = pcall(function() return wh:getInventory() end)
+                        if oki and type(i) == "table" then
+                            inv = i
+                            e.wh = wh
+                        end
+                    end
+                end
+                -- country and helicopter type
+                local pickC, pickT = nil, nil
+                for _, c in ipairs(countries) do
+                    local types = heliTypes(inv, c)
+                    if #types > 0 then
+                        pickC, pickT = c, types[1]
+                        break
+                    end
+                end
+                if not pickC then
+                    e.why = "nessun elicottero d'attacco adatto in magazzino"
+                else
+                    -- free parking spots
+                    local okp, park = pcall(function() return e.ab:getParking(true) end)
+                    local spots = {}
+                    if okp and type(park) == "table" then
+                        for _, p in ipairs(park) do
+                            if p.vTerminalPos and p.Term_Index and p.TO_AC ~= false and #spots < 2 then
+                                spots[#spots + 1] = p
+                            end
+                        end
+                    end
+                    if #spots < 2 then
+                        e.why = "meno di 2 parcheggi liberi"
+                    else
+                        e.country, e.type, e.spots = pickC, pickT, spots
+                        chosen = e
+                    end
+                end
+            end
+        end
+
+        -- debug drawing: every airbase with the reason, the chosen one in green
+        if cfg.markerDebug == true then
+            for _, e in ipairs(list) do
+                local col = (e == chosen) and {0, 1, 0.2, 1} or {1, 0.5, 0.5, 1}
+                local label = (e == chosen) and ("AIRSUPPORT: base scelta (" .. tostring(math.floor(e.d / 1000)) .. " km), " .. tostring(e.type.t) .. " x2") or ("AIRSUPPORT: " .. tostring(e.name) .. ": " .. tostring(e.why or "ok"))
+                shapes[#shapes + 1] = {t = "circle", p = e.pt, r = 500, c = col}
+                shapes[#shapes + 1] = {t = "text", p = {x = e.pt.x + 550, z = e.pt.z}, s = label, c = col}
+            end
+            shapes[#shapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
+            shapes[#shapes + 1] = {t = "circle", p = ownPos, r = cfg.airSupportMinRange, c = {1, 1, 1, 0.8}, nofill = true, lt = 2}
+            shapes[#shapes + 1] = {t = "circle", p = ownPos, r = cfg.airSupportMaxRange, c = {1, 1, 1, 0.8}, nofill = true, lt = 2}
+            shapes[#shapes + 1] = {t = "circle", p = tgtPos, r = cfg.airSupportZoneRadius, c = {1, 0.3, 0.3, 1}, nofill = true}
+            shapes[#shapes + 1] = {t = "text", p = {x = tgtPos.x + 60, z = tgtPos.z}, s = "AIRSUPPORT: zona di caccia ai mezzi corazzati", c = {1, 0.3, 0.3, 1}}
+            if chosen then
+                shapes[#shapes + 1] = {t = "line", a = chosen.pt, b = tgtPos, c = {0, 1, 0.2, 1}}
+            end
+            pcall(dbgDrawShapes, "airSupport-" .. coaName, shapes)
+        end
+
+        if not chosen then
+            local why = {}
+            for _, e in ipairs(list) do
+                why[#why + 1] = tostring(e.name) .. ": " .. tostring(e.why or "?")
+            end
+            return fail("no suitable airbase. " .. table.concat(why, "; "))
+        end
+
+        -- the group
+        st.counter = st.counter + 1
+        local gName = "AIEN-AIR-" .. coaName .. "-" .. tostring(st.counter)
+        local typeName = chosen.type.t
+        local payload = findPayload(typeName, coaName)
+        local units = {}
+        for i = 1, 2 do
+            local sp = chosen.spots[i]
+            local u = {
+                name = gName .. "-" .. tostring(i),
+                type = typeName,
+                x = sp.vTerminalPos.x,
+                y = sp.vTerminalPos.z,
+                alt = sp.vTerminalPos.y,
+                alt_type = "BARO",
+                speed = 0,
+                heading = 0,
+                skill = "High",
+                parking = sp.Term_Index,
+                onboard_num = string.format("%03d", st.counter * 10 + i),
+            }
+            if payload then
+                u.payload = deepCopy(payload)
+            end
+            units[i] = u
+        end
+
+        local bx, bz = chosen.pt.x, chosen.pt.z
+        -- staging point: 5 km before the hunting zone, on the side of the base
+        local dxb, dzb = bx - tgtPos.x, bz - tgtPos.z
+        local lenb = math.max(1, math.sqrt(dxb * dxb + dzb * dzb))
+        local back = math.min(5000, lenb)
+        local sx, sz = tgtPos.x + dxb / lenb * back, tgtPos.z + dzb / lenb * back
+        local roeAction = {number = 1, auto = false, enabled = true, id = "WrappedAction", params = {action = {id = "Option", params = {name = 0, value = 0}}}} -- ROE: weapons free
+        local points = {
+            {
+                type = "TakeOffParking", action = "From Parking Area", airdromeId = chosen.ab:getID(),
+                x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = true, formation_template = "",
+                task = {id = "ComboTask", params = {tasks = {roeAction}}},
+            },
+            {
+                type = "Turning Point", action = "Turning Point", x = sx, y = sz, alt = 60, alt_type = "RADIO", speed = 55, ETA = 0, ETA_locked = false, formation_template = "",
+                task = {id = "ComboTask", params = {tasks = {}}},
+            },
+            {
+                type = "Turning Point", action = "Turning Point", x = tgtPos.x, y = tgtPos.z, alt = 60, alt_type = "RADIO", speed = 40, ETA = 0, ETA_locked = false, formation_template = "",
+                task = {id = "ComboTask", params = {tasks = {{
+                    number = 1, auto = false, enabled = true, id = "ControlledTask",
+                    params = {
+                        task = {id = "EngageTargetsInZone", params = {x = tgtPos.x, y = tgtPos.z, point = {x = tgtPos.x, y = tgtPos.z}, zoneRadius = cfg.airSupportZoneRadius, targetTypes = {"Armored vehicles"}, priority = 0}},
+                        stopCondition = {duration = cfg.airSupportDuration},
+                    },
+                }}}},
+            },
+            {
+                type = "Land", action = "Landing", airdromeId = chosen.ab:getID(), x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = false, formation_template = "",
+                task = {id = "ComboTask", params = {tasks = {}}},
+            },
+        }
+        local gTable = {
+            name = gName, task = "CAS", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
+            x = units[1].x, y = units[1].y, units = units, route = {points = points},
+        }
+
+        local oka, err = pcall(coalition.addGroup, chosen.country, Group.Category.HELICOPTER, gTable)
+        local spawned = Group.getByName(gName)
+        if not oka or not spawned then
+            return fail("spawn failed: " .. tostring(err))
+        end
+
+        st.last[coa] = now
+        st.active[coa][#st.active[coa] + 1] = gName
+        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. (payload and "" or " (WARNING: no loadout found in the mission file for this type)")
+
+        -- warehouse: take the two helicopters out, when the stock is limited and the API allows it
+        if chosen.wh and cfg.airSupportNeedWarehouse ~= false then
+            pcall(function()
+                local cnt = chosen.type.n
+                if type(chosen.wh.removeItem) == "function" then
+                    chosen.wh:removeItem(typeName, 2)
+                elseif type(chosen.wh.setItem) == "function" and cnt <= 10000 then
+                    chosen.wh:setItem(typeName, cnt - 2)
+                end
+            end)
+        end
+
+        if cfg.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_airSupport " .. tostring(AIEN.airSupportLastReason)))
+        end
+        return true
+    end
+end
+-- [AS-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
@@ -13362,6 +13701,75 @@ local reactionsDb = {
         },
     },
     -- [FL-END]
+    -- [AS-BEGIN] ac_airSupport scoring. Index 15. Offered only when AIEN.config.airSupport is true, to groups under fire from an armored ground shooter (see the [AS] line in event_hit), and with High or Excellent skill with the default skill filter.
+    [15]    = { -- ac_airSupport
+        ["name"] = "ac_airSupport",
+        ["ac_function"] = ac_airSupport,
+        ["message"] = "We're requesting air support: attack helicopters are taking off.",
+        ["resume"] = false,
+        ["w_cat"] = { -- weapon category
+            [0] = 1.5, -- shell
+            [1] = 1.5, -- missile
+            [2] = 1, -- rocket
+            [3] = 0, -- bomb
+        },
+        ["s_cat"] = { -- unit category
+            [0] = 0, -- airplane
+            [1] = 0, -- helicopter
+            [2] = 3, -- ground unit
+            [3] = 0, -- ship
+            [4] = 0, -- structure
+        },
+        ["s_indirect"] = {
+            [0] = 1, -- not an indirect fire unit
+            [1] = 0, -- is an indirect fire unit
+        },
+        ["s_close"] = { -- shooter is within wpn range
+            [0] = 2, -- not so close: time to call help
+            [1] = 0, -- close
+        },
+        ["s_fireMis"] = { -- shooter position and speed
+            [0] = 0, -- detailed shooter position not known
+            [1] = 1, -- detailed shooter position known
+        },
+        ["o_cls"] = {
+            ["MBT"] = 1.5,
+            ["ATGM"] = 1,
+            ["MLRS"] = 0,
+            ["ARTY"] = 0,
+            ["MISSILE"] = 0,
+            ["MANPADS"] = 0,
+            ["SHORAD"] = 0,
+            ["AAA"] = 0,
+            ["SAM"] = 0,
+            ["IFV"] = 1.5,
+            ["APC"] = 1,
+            ["RECCE"] = 1,
+            ["LOGI"] = 0,
+            ["INF"] = 0.5,
+            ["UNKN"] = 0,
+            ["ARBN"] = 0,
+        },
+        ["s_cls"] = {
+            ["MBT"] = 3,
+            ["ATGM"] = 0,
+            ["MLRS"] = 0,
+            ["ARTY"] = 0,
+            ["MISSILE"] = 0,
+            ["MANPADS"] = 0,
+            ["SHORAD"] = 0,
+            ["AAA"] = 0,
+            ["SAM"] = 0,
+            ["IFV"] = 2.5,
+            ["APC"] = 2,
+            ["RECCE"] = 0,
+            ["LOGI"] = 0,
+            ["INF"] = 0,
+            ["UNKN"] = 0,
+            ["ARBN"] = 0,
+        },
+    },
+    -- [AS-END]
     -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
     --[[
     [11] 	= {
@@ -14968,6 +15376,9 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, shooter farther than groundSupportMaxShooterDist, ground support removed"))
                                         end
                                         av_ac[8] = nil -- remove ground support
+                                    end
+                                    if AIEN.config.airSupport ~= true or s_cat ~= 2 or not (s_cls == "MBT" or s_cls == "IFV" or s_cls == "APC") or not a_pos or not s_detected then -- [AS] air support: only if enabled and the shooter is a detected armored ground unit
+                                        av_ac[15] = nil -- remove airSupport
                                     end
                                     if not (db_group.class == "MBT" or db_group.class == "IFV") or s_indirect == 1 or s_cat == 0 or s_cat == 1 or s_cls == "ARBN" or not a_pos or not s_detected then -- [FL] flank: only strong classes, only against a detected direct-fire ground shooter
                                         av_ac[14] = nil -- remove flank
