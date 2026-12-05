@@ -10205,6 +10205,69 @@ local function moveToPoint(group, Vec3destination, destRadius, destInnerRadius, 
 end
 
 
+-- [DBG-BEGIN] map marks used by the markerDebug variable of the reactions (branch claude/aien-work). Marks are kept per name, a new drawing with the same name replaces the old marks.
+-- Used only when the markerDebug local of a reaction is true. To remove the visual debug: set markerDebug = false in each reaction, or delete the "[DBG]" lines and this block.
+local ctMarks = {}
+local ctMarkId = 771000
+local function ctClearMarks(gName) -- no argument: removes all the marks
+    for name, ids in pairs(ctMarks) do
+        if gName == nil or gName == name then
+            for _, id in ipairs(ids) do
+                pcall(trigger.action.removeMark, id)
+            end
+            ctMarks[name] = nil
+        end
+    end
+end
+AIEN.ctClearMarks = ctClearMarks
+
+local dbgMarkLife = 60 -- s, the marks disappear after this time (a new drawing for the same name replaces them earlier)
+local function dbgExpire(gName, ids) -- removes the marks after dbgMarkLife, unless they have already been replaced by a newer drawing
+    timer.scheduleFunction(function()
+        if ctMarks[gName] == ids then
+            ctClearMarks(gName)
+        end
+        return nil
+    end, nil, timer.getTime() + dbgMarkLife)
+end
+
+local function dbgName(group) -- group name, or a default if the group can't be read
+    local ok, n = pcall(function() return group:getName() end)
+    if ok and n then
+        return n
+    end
+    return "group"
+end
+
+-- draws a list of simple shapes on the F10 map
+-- shapes: {t="line", a=vec3, b=vec3, c=color, lt=lineType}, {t="circle", p=vec3, r=radius, c=color, nofill=true}, {t="text", p=vec3, s=text, c=color}
+local function dbgDrawShapes(gName, shapes)
+    ctClearMarks(gName)
+    local ids = {}
+    ctMarks[gName] = ids
+    local function nid()
+        ctMarkId = ctMarkId + 1
+        ids[#ids + 1] = ctMarkId
+        return ctMarkId
+    end
+    for _, sh in ipairs(shapes) do
+        local c = sh.c or {1, 1, 1, 1}
+        if sh.t == "line" then
+            pcall(trigger.action.lineToAll, -1, nid(), {x = sh.a.x, y = 0, z = sh.a.z}, {x = sh.b.x, y = 0, z = sh.b.z}, c, sh.lt or 1, true)
+        elseif sh.t == "circle" then
+            local fill = {c[1], c[2], c[3], 0.3}
+            if sh.nofill then
+                fill = {0, 0, 0, 0}
+            end
+            pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, fill, sh.lt or 1, true)
+        elseif sh.t == "text" then
+            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, tostring(gName) .. ": " .. tostring(sh.s)) -- group name first, so it is clear who does what
+        end
+    end
+    dbgExpire(gName, ids)
+end
+-- [DBG-END]
+
 --###### COUNTER BATTERY FIRE ######################################################################
 
 local function counterBattery(hitPos, tgtPos, coa) -- this function emulates counter battery fire
@@ -10217,6 +10280,7 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
     -- * if it's there, since we don't want to do calc much, we simply apply some random math formula that depends on distance as a probabilty of trajectory calc IRL and, also, the accuracy
     
     -- * if the random pass, the tgt is the passed for arty fire after a random timing that is counterBatteryPlanDelay+-35%.
+    local markerDebug = true -- [DBG] true: draws on the F10 map what this function evaluated (radar, probability, artillery, aim point). Set to false for normal missions
     if hitPos and tgtPos and coa then
         if type(hitPos) == "table" and type(tgtPos) == "table" then
             if hitPos.x and hitPos.z and tgtPos.x and tgtPos.z then
@@ -10247,6 +10311,7 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
 
                     -- check for near radar within 50 km, if there, return closer distance
                     local closestRange = AIEN.config.counterBatteryRadarRange
+                    local radarPos = nil -- [DBG]
                     local _volume = {
                         id = world.VolumeType.SPHERE,
                         params = {
@@ -10262,12 +10327,45 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
                                     local d = getDist(_obj:getPoint(), hitPos)
                                     if d < closestRange then
                                         closestRange = d
+                                        radarPos = _obj:getPoint() -- [DBG]
                                     end
                                 end
                             end
                         end)
                     end
                     world.searchObjects(Object.Category.UNIT, _volume, _search)
+
+                    -- [DBG] drawing of the evaluation. note: result is a short text, extra is the aim point and its error radius when the fire is planned
+                    local function dbgCB(result, aim, errRadius)
+                        if markerDebug ~= true then
+                            return
+                        end
+                        local okA, aPos = pcall(function() return arty:getUnit(1):getPoint() end)
+                        local shapes = {
+                            {t = "circle", p = hitPos, r = 12, c = {1, 1, 1, 1}},
+                            {t = "text", p = {x = hitPos.x + 20, z = hitPos.z}, s = "COUNTERBATTERY: " .. result, c = {1, 1, 1, 1}},
+                            {t = "circle", p = tgtPos, r = 25, c = {1, 0.3, 0.3, 1}},
+                            {t = "text", p = {x = tgtPos.x + 30, z = tgtPos.z}, s = "posizione reale del tiratore", c = {1, 0.3, 0.3, 1}},
+                        }
+                        if okA and aPos then
+                            shapes[#shapes + 1] = {t = "circle", p = aPos, r = 40, c = {0.3, 1, 0.3, 1}}
+                            shapes[#shapes + 1] = {t = "text", p = {x = aPos.x + 50, z = aPos.z}, s = "artiglieria disponibile", c = {0.3, 1, 0.3, 1}}
+                        end
+                        if radarPos then
+                            shapes[#shapes + 1] = {t = "circle", p = radarPos, r = 40, c = {0.3, 0.9, 0.9, 1}}
+                            shapes[#shapes + 1] = {t = "text", p = {x = radarPos.x + 50, z = radarPos.z}, s = "radar (" .. tostring(math.floor(closestRange)) .. " m dal punto colpito)", c = {0.3, 0.9, 0.9, 1}}
+                            shapes[#shapes + 1] = {t = "line", a = radarPos, b = hitPos, c = {0.3, 0.9, 0.9, 1}, lt = 2}
+                        end
+                        if aim then
+                            shapes[#shapes + 1] = {t = "circle", p = aim, r = math.max(errRadius or 20, 20), c = {1, 0.55, 0, 1}, nofill = true}
+                            shapes[#shapes + 1] = {t = "text", p = {x = aim.x + 30, z = aim.z}, s = "punto di tiro (errore " .. tostring(math.floor(errRadius or 0)) .. " m)", c = {1, 0.55, 0, 1}}
+                        end
+                        pcall(dbgDrawShapes, dbgName(arty), shapes)
+                    end
+
+                    if closestRange >= AIEN.config.counterBatteryRadarRange then
+                        dbgCB("nessun radar entro " .. tostring(math.floor(AIEN.config.counterBatteryRadarRange)) .. " m")
+                    end
 
                     if closestRange < AIEN.config.counterBatteryRadarRange then
                         local f = math.floor((1-(closestRange/AIEN.config.counterBatteryRadarRange)^2)*100)
@@ -10276,6 +10374,7 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
                             local a = math.floor( ((closestRange/AIEN.config.counterBatteryRadarRange)^1.5)*300)
                             local fpos = getRandTerrainPointInCircle(tgtPos, a, 1)
                             if fpos then
+                                dbgCB("tiro pianificato (probabilita " .. tostring(f) .. "%, tirato " .. tostring(r) .. ")", fpos, a)
                                 local t = aie_random(math.floor(AIEN.config.counterBatteryPlanDelay*0.65), math.floor(AIEN.config.counterBatteryPlanDelay*1.35))
                                 
                                 if AIEN.config.message_feed == true then
@@ -10312,6 +10411,7 @@ local function counterBattery(hitPos, tgtPos, coa) -- this function emulates cou
                             end
 
                         else
+                            dbgCB("non pianificato (probabilita " .. tostring(f) .. "%, tirato " .. tostring(r) .. ")")
                             if AIEN.config.AIEN_debugProcessDetail == true then
                                 env.info((tostring(ModuleName) .. ", counterBattery f=" .. tostring(f) .. ", r=" .. tostring(r) .. " failed"))
                             end
@@ -10972,69 +11072,6 @@ end
     Side note: suppression, dismount (of all or only manpads) effect are NOT dependand to the scoring model and will take place in parallel.
 --]]--
 
-
--- [DBG-BEGIN] map marks used by the markerDebug variable of the reactions (branch claude/aien-work). Marks are kept per name, a new drawing with the same name replaces the old marks.
--- Used only when the markerDebug local of a reaction is true. To remove the visual debug: set markerDebug = false in each reaction, or delete the "[DBG]" lines and this block.
-local ctMarks = {}
-local ctMarkId = 771000
-local function ctClearMarks(gName) -- no argument: removes all the marks
-    for name, ids in pairs(ctMarks) do
-        if gName == nil or gName == name then
-            for _, id in ipairs(ids) do
-                pcall(trigger.action.removeMark, id)
-            end
-            ctMarks[name] = nil
-        end
-    end
-end
-AIEN.ctClearMarks = ctClearMarks
-
-local dbgMarkLife = 60 -- s, the marks disappear after this time (a new drawing for the same name replaces them earlier)
-local function dbgExpire(gName, ids) -- removes the marks after dbgMarkLife, unless they have already been replaced by a newer drawing
-    timer.scheduleFunction(function()
-        if ctMarks[gName] == ids then
-            ctClearMarks(gName)
-        end
-        return nil
-    end, nil, timer.getTime() + dbgMarkLife)
-end
-
-local function dbgName(group) -- group name, or a default if the group can't be read
-    local ok, n = pcall(function() return group:getName() end)
-    if ok and n then
-        return n
-    end
-    return "group"
-end
-
--- draws a list of simple shapes on the F10 map
--- shapes: {t="line", a=vec3, b=vec3, c=color, lt=lineType}, {t="circle", p=vec3, r=radius, c=color, nofill=true}, {t="text", p=vec3, s=text, c=color}
-local function dbgDrawShapes(gName, shapes)
-    ctClearMarks(gName)
-    local ids = {}
-    ctMarks[gName] = ids
-    local function nid()
-        ctMarkId = ctMarkId + 1
-        ids[#ids + 1] = ctMarkId
-        return ctMarkId
-    end
-    for _, sh in ipairs(shapes) do
-        local c = sh.c or {1, 1, 1, 1}
-        if sh.t == "line" then
-            pcall(trigger.action.lineToAll, -1, nid(), {x = sh.a.x, y = 0, z = sh.a.z}, {x = sh.b.x, y = 0, z = sh.b.z}, c, sh.lt or 1, true)
-        elseif sh.t == "circle" then
-            local fill = {c[1], c[2], c[3], 0.3}
-            if sh.nofill then
-                fill = {0, 0, 0, 0}
-            end
-            pcall(trigger.action.circleToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, sh.r, c, fill, sh.lt or 1, true)
-        elseif sh.t == "text" then
-            pcall(trigger.action.textToAll, -1, nid(), {x = sh.p.x, y = 0, z = sh.p.z}, c, {0, 0, 0, 0.35}, 12, true, tostring(gName) .. ": " .. tostring(sh.s)) -- group name first, so it is clear who does what
-        end
-    end
-    dbgExpire(gName, ids)
-end
--- [DBG-END]
 
 local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-explanatory
     -- doesn't stop a moving group, it simply set its speed as fast as possible. If the group is stationary, it does nothing
