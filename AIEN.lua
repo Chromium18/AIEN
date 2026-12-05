@@ -126,7 +126,8 @@ AIEN.config.airSupportMinRange                = 5000              -- m, [AS] air
 AIEN.config.airSupportMaxRange                = 60000             -- m, [AS] airbases farther than this are not used
 AIEN.config.airSupportCooldown                = 1200              -- s, [AS] minimum time between two air support requests of the same coalition
 AIEN.config.airSupportMaxActive               = 2                 -- [AS] maximum number of air support helicopter groups alive at the same time for a coalition
-AIEN.config.airSupportZoneRadius              = 3000              -- m, [AS] radius of the area around the shooter where the helicopters hunt armored vehicles
+AIEN.config.airSupportZoneRadiusMin           = 5000              -- m, [AS] the helicopters hunt armored vehicles within a radius around the shooter: a random value between Min and Max, new at every request
+AIEN.config.airSupportZoneRadiusMax           = 10000             -- m, [AS] see airSupportZoneRadiusMin
 AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
 AIEN.config.airSupportNeedWarehouse           = true              -- [AS] true: only helicopters present in the airbase warehouse are used. false: warehouse not checked (standard list of attack helicopters of the right family)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
@@ -12534,7 +12535,7 @@ end
 -- [FL-END]
 
 -- [AS-BEGIN] ac_airSupport, added on branch claude/aien-work. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
--- (between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
+-- (airdrome or FARP on the ground, not ships; between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
 -- It is OFF by default (AIEN.config.airSupport = false): it creates new groups in the mission. To remove it: delete this block, the [15] entry in reactionsDb, the "[AS]" lines in event_hit and the airSupport* lines in the config area. Search for "[AS" to find all of them.
 local ac_airSupport
 do
@@ -12629,6 +12630,8 @@ do
         local coa = group:getCoalition()
         local coaName = (coa == coalition.side.RED) and "red" or "blue"
         local now = timer.getTime()
+        -- radius of the hunting area around the shooter: a new random value every time
+        local zoneRadius = math.floor(cfg.airSupportZoneRadiusMin + math.random() * (cfg.airSupportZoneRadiusMax - cfg.airSupportZoneRadiusMin))
 
         -- forget the finished missions
         local alive = {}
@@ -12684,8 +12687,9 @@ do
                 local desc = ab:getDesc()
                 local cat = desc and desc.category
                 local entry = {ab = ab, pt = pt, d = d, name = ab:getName()}
-                if cat ~= nil and cat ~= 0 then
-                    entry.why = "non e' un aeroporto"
+                entry.helipad = (cat == 1) -- FARP on the ground: its waypoints use helipadId instead of airdromeId
+                if cat ~= nil and cat ~= 0 and cat ~= 1 then
+                    entry.why = "non e' un aeroporto o un FARP (navi escluse)"
                 elseif d < cfg.airSupportMinRange then
                     entry.why = "troppo vicino (< " .. tostring(math.floor(cfg.airSupportMinRange / 1000)) .. " km)"
                 elseif d > cfg.airSupportMaxRange then
@@ -12754,8 +12758,8 @@ do
             shapes[#shapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
             shapes[#shapes + 1] = {t = "circle", p = ownPos, r = cfg.airSupportMinRange, c = {1, 1, 1, 0.8}, nofill = true, lt = 2}
             shapes[#shapes + 1] = {t = "circle", p = ownPos, r = cfg.airSupportMaxRange, c = {1, 1, 1, 0.8}, nofill = true, lt = 2}
-            shapes[#shapes + 1] = {t = "circle", p = tgtPos, r = cfg.airSupportZoneRadius, c = {1, 0.3, 0.3, 1}, nofill = true}
-            shapes[#shapes + 1] = {t = "text", p = {x = tgtPos.x + 60, z = tgtPos.z}, s = "AIRSUPPORT: zona di caccia ai mezzi corazzati", c = {1, 0.3, 0.3, 1}}
+            shapes[#shapes + 1] = {t = "circle", p = tgtPos, r = zoneRadius, c = {1, 0.3, 0.3, 1}, nofill = true}
+            shapes[#shapes + 1] = {t = "text", p = {x = tgtPos.x + 60, z = tgtPos.z}, s = "AIRSUPPORT: zona di caccia ai mezzi corazzati (raggio " .. tostring(zoneRadius) .. " m)", c = {1, 0.3, 0.3, 1}}
             if chosen then
                 shapes[#shapes + 1] = {t = "line", a = chosen.pt, b = tgtPos, c = {0, 1, 0.2, 1}}
             end
@@ -12806,7 +12810,7 @@ do
         local roeAction = {number = 1, auto = false, enabled = true, id = "WrappedAction", params = {action = {id = "Option", params = {name = 0, value = 0}}}} -- ROE: weapons free
         local points = {
             {
-                type = "TakeOffParking", action = "From Parking Area", airdromeId = chosen.ab:getID(),
+                type = "TakeOffParking", action = "From Parking Area",
                 x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = true, formation_template = "",
                 task = {id = "ComboTask", params = {tasks = {roeAction}}},
             },
@@ -12819,16 +12823,24 @@ do
                 task = {id = "ComboTask", params = {tasks = {{
                     number = 1, auto = false, enabled = true, id = "ControlledTask",
                     params = {
-                        task = {id = "EngageTargetsInZone", params = {x = tgtPos.x, y = tgtPos.z, point = {x = tgtPos.x, y = tgtPos.z}, zoneRadius = cfg.airSupportZoneRadius, targetTypes = {"Armored vehicles"}, priority = 0}},
+                        task = {id = "EngageTargetsInZone", params = {x = tgtPos.x, y = tgtPos.z, point = {x = tgtPos.x, y = tgtPos.z}, zoneRadius = zoneRadius, targetTypes = {"Armored vehicles"}, priority = 0}},
                         stopCondition = {duration = cfg.airSupportDuration},
                     },
                 }}}},
             },
             {
-                type = "Land", action = "Landing", airdromeId = chosen.ab:getID(), x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = false, formation_template = "",
+                type = "Land", action = "Landing", x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = false, formation_template = "",
                 task = {id = "ComboTask", params = {tasks = {}}},
             },
         }
+        -- the base the waypoints refer to: airdromeId for an airbase, helipadId for a FARP
+        for _, wpi in ipairs({1, 4}) do
+            if chosen.helipad then
+                points[wpi].helipadId = chosen.ab:getID()
+            else
+                points[wpi].airdromeId = chosen.ab:getID()
+            end
+        end
         local gTable = {
             name = gName, task = "CAS", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
             x = units[1].x, y = units[1].y, units = units, route = {points = points},
