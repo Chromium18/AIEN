@@ -11027,6 +11027,7 @@ end
 
 local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-explanatory
     -- doesn't stop a moving group, it simply set its speed as fast as possible. If the group is stationary, it does nothing
+    local markerDebug = true -- [DBG] true: marks the group on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_accelerate launched"))
     end    
@@ -11037,6 +11038,12 @@ local function ac_accelerate(group, ownPos, tgtPos, resume, sa, skill) -- self-e
             local c = group:getController()
             if c then
                 c:setSpeed(30, true) -- 30 m/s = 108 km/h
+                if markerDebug == true and ownPos then -- [DBG]
+                    pcall(dbgDrawShapes, dbgName(group), {
+                        {t = "circle", p = ownPos, r = 40, c = {1, 0.9, 0, 1}},
+                        {t = "text", p = {x = ownPos.x + 50, z = ownPos.z}, s = "ACCELERATE", c = {1, 0.9, 0, 1}},
+                    })
+                end
                 return true
             else
                 if AIEN.config.AIEN_debugProcessDetail then
