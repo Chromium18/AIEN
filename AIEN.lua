@@ -11235,6 +11235,7 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the chosen point on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_withdraw launched, withdraw"))
     end    
@@ -11266,6 +11267,14 @@ local function ac_withdraw(group, ownPos, tgtPos, resume, sa, skill) -- this wil
         end
 
         if bestPos then 
+            if markerDebug == true then -- [DBG]
+                pcall(dbgDrawShapes, dbgName(group), {
+                    {t = "line", a = ownPos, b = bestPos, c = {1, 0.9, 0, 1}},
+                    {t = "circle", p = bestPos, r = AIEN.config.repositionDistance * 1.5, c = {0.3, 0.6, 1, 1}, nofill = true},
+                    {t = "text", p = {x = bestPos.x + 60, z = bestPos.z}, s = "WITHDRAW (gruppo amico)", c = {0.3, 0.6, 1, 1}},
+                    {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
+                })
+            end
             local funcDoAction = function()
                 if group:isExist() then
                     moveToPoint(group, bestPos, AIEN.config.repositionDistance*1.5, AIEN.config.repositionDistance*0.5, false) 
@@ -11324,6 +11333,7 @@ local function ac_attack(group, ownPos, tgtPos, resume, sa, skill) -- this will 
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the line to the enemy on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_attack launched, move toward enemy"))
     end    
@@ -11343,6 +11353,14 @@ local function ac_attack(group, ownPos, tgtPos, resume, sa, skill) -- this will 
             return false
         end
 
+        if markerDebug == true and ownPos then -- [DBG]
+            pcall(dbgDrawShapes, dbgName(group), {
+                {t = "line", a = ownPos, b = tgtPos, c = {1, 0.55, 0, 1}},
+                {t = "circle", p = tgtPos, r = 300, c = {1, 0.55, 0, 1}, nofill = true},
+                {t = "text", p = {x = tgtPos.x + 60, z = tgtPos.z}, s = "ATTACK (verso il nemico)", c = {1, 0.55, 0, 1}},
+                {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
+            })
+        end
         local funcDoAction = function()
             if group:isExist() then
                 local speed = 10
@@ -11594,6 +11612,7 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the supporting group and its destination on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_groundSupport launched, move randomly"))
     end    
@@ -11602,6 +11621,7 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
         local bestVal = 0
         local bestTd  = 1000 
         local AllyGroup = nil
+        local AllyPos = nil -- [DBG]
         for _, og in pairs(groundgroupsDb) do
             if og.coa == group:getCoalition() and og.n ~= group:getName() then
                 if og.group and og.group:isExist() == true then
@@ -11615,6 +11635,7 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
                                 bestTd = td/2
                                 bestVal = supportGroundClasses[og.class]
                                 AllyGroup = og.group
+                                AllyPos = p -- [DBG]
                             end
                         end
                     end
@@ -11623,6 +11644,15 @@ local function ac_groundSupport(group, ownPos, tgtPos, resume, sa, skill) -- thi
         end
 
         if AllyGroup and bestTd then 
+            if markerDebug == true and AllyPos then -- [DBG]
+                pcall(dbgDrawShapes, dbgName(group), {
+                    {t = "line", a = AllyPos, b = ownPos, c = {0.3, 1, 0.3, 1}},
+                    {t = "circle", p = AllyPos, r = 40, c = {0.3, 1, 0.3, 1}},
+                    {t = "text", p = {x = AllyPos.x + 60, z = AllyPos.z}, s = "SUPPORTO: parte da qui", c = {0.3, 1, 0.3, 1}},
+                    {t = "circle", p = ownPos, r = bestTd * 0.5, c = {1, 1, 1, 1}, nofill = true},
+                    {t = "text", p = {x = ownPos.x + 60, z = ownPos.z}, s = "GROUNDSUPPORT (arrivo)", c = {1, 1, 1, 1}},
+                })
+            end
             local funcDoAction = function()
                 if group:isExist() then
                     moveToPoint(AllyGroup, ownPos, bestTd*0.5, bestTd*0.3) 
@@ -11654,6 +11684,7 @@ local function ac_coverADS(group, ownPos, tgtPos, resume, sa, skill) -- this wil
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the chosen air defence position on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_coverADS launched"))
     end    
@@ -11683,6 +11714,14 @@ local function ac_coverADS(group, ownPos, tgtPos, resume, sa, skill) -- this wil
         end
 
         if bestPos and bestTd then 
+            if markerDebug == true then -- [DBG]
+                pcall(dbgDrawShapes, dbgName(group), {
+                    {t = "line", a = ownPos, b = bestPos, c = {0.7, 0.4, 1, 1}},
+                    {t = "circle", p = bestPos, r = bestTd * 0.3, c = {0.7, 0.4, 1, 1}, nofill = true},
+                    {t = "text", p = {x = bestPos.x + 60, z = bestPos.z}, s = "COVERADS (difesa aerea amica)", c = {0.7, 0.4, 1, 1}},
+                    {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}},
+                })
+            end
             local funcDoAction = function()
                 if group:isExist() then
                     moveToPoint(group, bestPos, bestTd*0.3, bestTd*0.05) 
