@@ -11817,6 +11817,7 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: draws the artillery and the target point on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_fireMissionOnShooter launched, planning"))
     end    
@@ -11833,6 +11834,15 @@ local function ac_fireMissionOnShooter(group, ownPos, tgtPos, resume, sa, skill)
                                 og.taskTime = timer.getTime()
                                 og.firePoint = tgtPos
                                 groupfireAtPoint({og.group, tgtPos, 20, "Immediate suppression"})
+                                if markerDebug == true then -- [DBG]
+                                    pcall(dbgDrawShapes, dbgName(group), {
+                                        {t = "line", a = og.sa.pos, b = tgtPos, c = {1, 0.3, 0.3, 1}, lt = 2},
+                                        {t = "circle", p = og.sa.pos, r = 40, c = {0.3, 1, 0.3, 1}},
+                                        {t = "text", p = {x = og.sa.pos.x + 50, z = og.sa.pos.z}, s = "ARTIGLIERIA: " .. tostring(og.n), c = {0.3, 1, 0.3, 1}},
+                                        {t = "circle", p = tgtPos, r = 60, c = {1, 0.3, 0.3, 1}},
+                                        {t = "text", p = {x = tgtPos.x + 70, z = tgtPos.z}, s = "FIREMISSION (bersaglio)", c = {1, 0.3, 0.3, 1}},
+                                    })
+                                end
                                 if AIEN.config.AIEN_debugProcessDetail == true then
                                     env.info((tostring(ModuleName) .. ", ac_fireMissionOnShooter return true, planning the fire mission"))
                                 end
