@@ -11142,6 +11142,7 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
     -- pos is, when needed, the reference position for the actions, or own position
     -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
     -- sa is the SA table passed from the group DB, which hold some useful information for addressing the action 
+    local markerDebug = true -- [DBG] true: marks the group and the smoke points on the F10 map. Set to false for normal missions
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_dropSmoke launched"))
     end    
@@ -11181,6 +11182,7 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
                 
                 local units = group:getUnits()
                 local smoked = false
+                local dbgShapes = {} -- [DBG]
                 if units then
 
                     -- plan smoke
@@ -11200,6 +11202,7 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
 
                                 --phase 1 generate smoke
                                 for _, pPos in pairs(points) do
+                                    dbgShapes[#dbgShapes + 1] = {t = "circle", p = pPos, r = 6, c = {0.8, 0.8, 0.8, 1}} -- [DBG]
                                     local f = function()
                                         trigger.action.smoke(pPos, 2)
                                     end
@@ -11220,6 +11223,11 @@ local function ac_dropSmoke(group, ownPos, tgtPos, resume, sa, skill) -- basical
                 end
                 
                 if smoked == true then
+                    if markerDebug == true then -- [DBG]
+                        dbgShapes[#dbgShapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
+                        dbgShapes[#dbgShapes + 1] = {t = "text", p = {x = ownPos.x + 40, z = ownPos.z}, s = "DROPSMOKE", c = {0.8, 0.8, 0.8, 1}}
+                        pcall(dbgDrawShapes, dbgName(group), dbgShapes)
+                    end
                     moveToPoint(group, ownPos, 5, 14) 
                     if AIEN.config.AIEN_debugProcessDetail == true then
                         env.info((tostring(ModuleName) .. ", ac_dropSmoke group planned reaction"))
