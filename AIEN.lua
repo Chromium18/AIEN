@@ -11726,8 +11726,8 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
 
     -- tuning values
     local ringMin       = 100   -- m, minimum distance of the candidate points from the group
-    local ringMax       = 350   -- m, maximum distance of the candidate points from the group
-    local candidates    = 16    -- number of candidate points that are evaluated
+    local ringMax       = 1500  -- m, maximum distance of the candidate points from the group
+    local candidates    = 32    -- number of candidate points that are evaluated
     local eyeOwn        = 2.5   -- m, height above ground used for the group side of the line of sight
     local eyeShooter    = 3     -- m, height above ground used for the shooter side of the line of sight
     local maxSlope      = 15    -- degrees, steeper candidate points are discarded
