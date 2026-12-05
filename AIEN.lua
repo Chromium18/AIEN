@@ -120,6 +120,15 @@ AIEN.config.proxyUnitsDistance                = 5000              -- m, if units
 AIEN.config.supportDistance					  = 8000			  -- m, maximum distance for evaluating support or cover movements when under attack
 AIEN.config.withrawDist                       = 15000             -- m, maximum distance for withdraw manoeuvre nearby a friendly support unit
 
+-- [CB] Optional hook for mission designers. In your own mission script (loaded AFTER AIEN) define:
+--   function AIEN.onReaction(groupName, reactionName, coalitionSide, info) ... end
+-- AIEN calls it every time a group successfully performs a reaction (also from AIEN_testReactions). Example: start a QRF or a CAS when a convoy reports "under attack".
+--   groupName     string, name of the group that reacts
+--   reactionName  string, i.e. "ac_coverTerrain", "ac_flank", "ac_evadeSoft", "ac_retreat", "ac_panic", ...
+--   coalitionSide number, coalition.side of the group
+--   info          table {ownPos = vec3 of the hit unit, tgtPos = vec3 of the shooter (can be nil), group = the Group object}
+-- Errors inside your function are caught and written to dcs.log, they never stop AIEN. Leave AIEN.onReaction nil to disable it (default).
+
 
 
 --####################################################################################################
@@ -13250,6 +13259,19 @@ local reactionsDb = {
     --]]--
 }
 
+-- [CB-BEGIN] user hook AIEN.onReaction, see the comment in the config area. To remove it: delete this block and the two "[CB]" calls (executeReactions and AIEN_testReactions).
+local function callOnReaction(gr, reactionName, ownPos, tgtPos)
+    if type(AIEN.onReaction) == "function" then
+        local ok, err = pcall(function()
+            AIEN.onReaction(gr:getName(), reactionName, gr:getCoalition(), {ownPos = ownPos, tgtPos = tgtPos, group = gr})
+        end)
+        if not ok then
+            env.info((tostring(ModuleName) .. ", AIEN.onReaction raised an error: " .. tostring(err)))
+        end
+    end
+end
+-- [CB-END]
+
 -- the functions that handles the reactions, using priorities
 local function executeReactions(gr, ownPos, tgtPos, actTbl, saTbl, skill)
     if gr and gr:isExist() and ownPos and tgtPos and actTbl and saTbl and skill then
@@ -13266,6 +13288,7 @@ local function executeReactions(gr, ownPos, tgtPos, actTbl, saTbl, skill)
                                 env.info(("AIEN.executeReactions, action success = " .. tostring(success)))
                             end
                             if success and success == true then
+                                callOnReaction(gr, dbActData.name, ownPos, tgtPos) -- [CB]
                                 -- message feedback
                                 if AIEN.config.message_feed == true then
 
@@ -13385,6 +13408,7 @@ function AIEN_testReactions(groupName, actionName)
                 env.info(("AIEN.AIEN_testReactions, result " .. tostring(success)))
             end
 			if success and success == true then
+				callOnReaction(gr, actionName, ownPos, tgtPos) -- [CB]
 				-- message feedback
 				if AIEN.config.message_feed == true then
 
