@@ -119,6 +119,7 @@ AIEN.config.proxyBuildingDistance			  = 4000              -- m, if buildings are
 AIEN.config.proxyUnitsDistance                = 5000              -- m, if units are within this distance value, they are considered "close"
 AIEN.config.supportDistance					  = 8000			  -- m, maximum distance for evaluating support or cover movements when under attack
 AIEN.config.withrawDist                       = 15000             -- m, maximum distance for withdraw manoeuvre nearby a friendly support unit
+AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
 
 -- [CB] Optional hook for mission designers. In your own mission script (loaded AFTER AIEN) define:
 --   function AIEN.onReaction(groupName, reactionName, coalitionSide, info) ... end
@@ -14963,6 +14964,12 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                         if not (db_group.sa and db_group.sa.low_ammo == true) and not rtLoss then
                                             av_ac[12] = nil -- remove retreat
                                         end
+                                    end
+                                    if a_pos and position and getDist(a_pos, position) > AIEN.config.groundSupportMaxShooterDist then -- [GS] the shooter is too far for a ground group to answer: remove ground support
+                                        if AIEN.config.AIEN_debugProcessDetail == true then
+                                            env.info(("AIEN.event_hit, S_EVENT_HIT, shooter farther than groundSupportMaxShooterDist, ground support removed"))
+                                        end
+                                        av_ac[8] = nil -- remove ground support
                                     end
                                     if not (db_group.class == "MBT" or db_group.class == "IFV") or s_indirect == 1 or s_cat == 0 or s_cat == 1 or s_cls == "ARBN" or not a_pos or not s_detected then -- [FL] flank: only strong classes, only against a detected direct-fire ground shooter
                                         av_ac[14] = nil -- remove flank
