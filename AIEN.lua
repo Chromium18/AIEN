@@ -11734,6 +11734,23 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     local noCloser      = 20    -- m, a candidate point can't be closer to the shooter than the group is now, minus this value
     local destRadius    = 15    -- m, randomization of the final destination (kept small, the exact point matters)
 
+    -- optional overrides, used only by test scripts: AIEN.ctTune = {ringMin=, ringMax=, candidates=, maxSlope=, noCloser=}
+    if type(AIEN.ctTune) == "table" then
+        ringMin    = tonumber(AIEN.ctTune.ringMin) or ringMin
+        ringMax    = tonumber(AIEN.ctTune.ringMax) or ringMax
+        candidates = tonumber(AIEN.ctTune.candidates) or candidates
+        maxSlope   = tonumber(AIEN.ctTune.maxSlope) or maxSlope
+        noCloser   = tonumber(AIEN.ctTune.noCloser) or noCloser
+    end
+    -- optional test hook: AIEN.ctDebug(info) receives every candidate point with the reason it was kept or discarded. AIEN.ctDryRun = true: analyse only, nobody moves
+    local dbgRecords = {}
+    local function dbgReport(result, chosen)
+        if type(AIEN.ctDebug) == "function" then
+            pcall(AIEN.ctDebug, {own = ownPos, shooter = tgtPos, cands = dbgRecords, chosen = chosen, result = result,
+                                 tune = {ringMin = ringMin, ringMax = ringMax, candidates = candidates, maxSlope = maxSlope, noCloser = noCloser}})
+        end
+    end
+
     if AIEN.config.AIEN_debugProcessDetail then
         env.info((tostring(ModuleName) .. ", ac_coverTerrain launched"))
     end
@@ -11765,32 +11782,56 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
             local cx = ownPos.x + math.cos(theta) * r
             local cz = ownPos.z + math.sin(theta) * r
 
+            local rec = {x = cx, z = cz, r = r, why = "surface"} -- [CT] why: surface, closer, slope, visible, hidden
+            dbgRecords[#dbgRecords + 1] = rec
             local st = land.getSurfaceType({x = cx, y = cz})
+            rec.st = st
             if st == 1 or st == 4 then -- land or road, same filter used elsewhere in this script
                 local cy = land.getHeight({x = cx, y = cz})
                 local cand = {x = cx, y = cy, z = cz}
+                rec.y = cy
 
                 -- don't get closer to the shooter, and avoid steep terrain
-                if getDist(cand, tgtPos) >= dOwn - noCloser and slopeAt(cx, cz, 5) <= maxSlope then
-                    local ok, visible = pcall(land.isVisible, shooterEye, {x = cx, y = cy + eyeOwn, z = cz})
-                    if not ok then
-                        apiFailed = true
-                        break
-                    end
-                    -- keep the nearest point that the shooter can't see
-                    if visible == false and (not bestR or r < bestR) then
-                        best = cand
-                        bestR = r
+                if getDist(cand, tgtPos) < dOwn - noCloser then
+                    rec.why = "closer"
+                else
+                    local sl = slopeAt(cx, cz, 5)
+                    rec.slope = sl
+                    if sl > maxSlope then
+                        rec.why = "slope"
+                    else
+                        local ok, visible = pcall(land.isVisible, shooterEye, {x = cx, y = cy + eyeOwn, z = cz})
+                        if not ok then
+                            apiFailed = true
+                            break
+                        end
+                        if visible == false then
+                            rec.why = "hidden"
+                        else
+                            rec.why = "visible"
+                        end
+                        -- keep the nearest point that the shooter can't see
+                        if visible == false and (not bestR or r < bestR) then
+                            best = cand
+                            bestR = r
+                        end
                     end
                 end
             end
         end
 
         if apiFailed then
+            dbgReport("apiFailed", nil)
             if AIEN.config.AIEN_debugProcessDetail == true then
                 env.info((tostring(ModuleName) .. ", ac_coverTerrain return false, land.isVisible raised an error"))
             end
             return false
+        end
+
+        dbgReport(best and "found" or "none", best)
+
+        if best and AIEN.ctDryRun == true then
+            return true -- analysis only, no movement
         end
 
         if best then
