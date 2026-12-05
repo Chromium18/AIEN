@@ -129,6 +129,7 @@ AIEN.config.airSupportMaxActive               = 2                 -- [AS] maximu
 AIEN.config.airSupportZoneRadiusMin           = 5000              -- m, [AS] the helicopters hunt armored vehicles within a radius around the shooter: a random value between Min and Max, new at every request
 AIEN.config.airSupportZoneRadiusMax           = 10000             -- m, [AS] see airSupportZoneRadiusMin
 AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
+AIEN.config.airSupportCopyPayload             = true              -- [AS] true: the helicopters get a copy of the loadout of a helicopter of the same type already in the mission file, if any. false (or none found): no loadout is set, DCS uses its default for the type
 AIEN.config.airSupportNeedWarehouse           = true              -- [AS] true: only helicopters present in the airbase warehouse are used. false: warehouse not checked (standard list of attack helicopters of the right family)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
 
@@ -12536,6 +12537,7 @@ end
 
 -- [AS-BEGIN] ac_airSupport, added on branch claude/aien-work. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
 -- (airdrome or FARP on the ground, not ships; between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
+-- The group task is "Nothing" and the helicopters get a "search and engage in zone" waypoint task (EngageTargetsInZone), not a CAS task.
 -- It is OFF by default (AIEN.config.airSupport = false): it creates new groups in the mission. To remove it: delete this block, the [15] entry in reactionsDb, the "[AS]" lines in event_hit and the airSupport* lines in the config area. Search for "[AS" to find all of them.
 local ac_airSupport
 do
@@ -12778,7 +12780,14 @@ do
         st.counter = st.counter + 1
         local gName = "AIEN-AIR-" .. coaName .. "-" .. tostring(st.counter)
         local typeName = chosen.type.t
-        local payload = findPayload(typeName, coaName)
+        -- loadout: kept simple on purpose. A copy of a loadout already in the mission file for the same helicopter type; if there is none (or anything goes wrong reading it, or airSupportCopyPayload is false) no loadout is set and DCS uses its own default for the type.
+        local payload = nil
+        if cfg.airSupportCopyPayload ~= false then
+            local okpl, pl = pcall(findPayload, typeName, coaName)
+            if okpl and type(pl) == "table" then
+                payload = pl
+            end
+        end
         local units = {}
         for i = 1, 2 do
             local sp = chosen.spots[i]
@@ -12796,7 +12805,10 @@ do
                 onboard_num = string.format("%03d", st.counter * 10 + i),
             }
             if payload then
-                u.payload = deepCopy(payload)
+                local okcp, cp = pcall(deepCopy, payload)
+                if okcp and type(cp) == "table" then
+                    u.payload = cp
+                end
             end
             units[i] = u
         end
@@ -12842,7 +12854,7 @@ do
             end
         end
         local gTable = {
-            name = gName, task = "CAS", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
+            name = gName, task = "Nothing", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
             x = units[1].x, y = units[1].y, units = units, route = {points = points},
         }
 
@@ -12854,7 +12866,7 @@ do
 
         st.last[coa] = now
         st.active[coa][#st.active[coa] + 1] = gName
-        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. (payload and "" or " (WARNING: no loadout found in the mission file for this type)")
+        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. (payload and ", loadout copied from the mission" or ", default DCS loadout (none to copy in the mission)")
 
         -- warehouse: take the two helicopters out, when the stock is limited and the API allows it
         if chosen.wh and cfg.airSupportNeedWarehouse ~= false then
