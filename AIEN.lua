@@ -12181,6 +12181,169 @@ local function ac_retreat(group, ownPos, tgtPos, resume, sa, skill) -- this will
 end
 -- [RT-END]
 
+-- [FL-BEGIN] ac_flank, added on branch claude/aien-work. Instead of driving straight at the shooter (ac_attack), the group first moves sideways, 60-90 degrees off the line to the shooter, then engages. To remove it: delete this block, the [14] entry in reactionsDb and the "[FL]" line in event_hit. Search for "[FL" to find all of them.
+local function ac_flank(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group to move to a side point and then run toward the shooting enemy and open fire
+    -- group is the group subject of the action
+    -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter
+    -- resume is a boolean. If true, after some time the group will resume it's previous condition, else no.
+    -- sa is the SA table passed from the group DB (not used here)
+
+    local angMin      = 60    -- degrees, minimum angle between the line to the shooter and the side move
+    local angMax      = 90    -- degrees, maximum angle
+    local legMin      = 400   -- m, minimum length of the side move
+    local legMax      = 1500  -- m, maximum length of the side move
+    local minDist     = 500   -- m, closer shooters are not flanked, the group is already in the fight
+    local arriveDist  = 150   -- m, the side point counts as reached within this distance
+    local pollEvery   = 10    -- s, how often the arrival is checked
+    local stageMax    = 420   -- s, after this time the second stage starts anyway
+    local markerDebug = true  -- true: draws the side point on the F10 map (yellow line to the side point, orange line to the enemy). Set to false for normal missions
+
+    if AIEN.config.AIEN_debugProcessDetail then
+        env.info((tostring(ModuleName) .. ", ac_flank launched"))
+    end
+
+    if group and group:isExist() and ownPos and ownPos.x and ownPos.z and tgtPos and tgtPos.x and tgtPos.z then
+
+        local dist = getDist(ownPos, tgtPos)
+        if dist < minDist then
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_flank return false, shooter too close to flank it"))
+            end
+            return false
+        end
+
+        -- same safety check of ac_attack
+        local enemyForce = getEnemyStrInrange(group:getCoalition(), tgtPos, 8000)
+        if enemyForce and enemyForce > 20 then
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_flank enemy seems too strong for 1 group, abort action"))
+            end
+            return false
+        end
+
+        -- side point: from the group, along the direction to the shooter rotated by 60-90 degrees, on a random side. The other side is tried if the first is not valid land.
+        local dx = (tgtPos.x - ownPos.x) / dist
+        local dz = (tgtPos.z - ownPos.z) / dist
+        local leg = math.min(legMax, math.max(legMin, dist * 0.6))
+        local ang = math.rad(angMin + (angMax - angMin) * math.random())
+        local side = 1
+        if math.random() < 0.5 then
+            side = -1
+        end
+        local fp = nil
+        for _ = 1, 2 do
+            local ca, sa2 = math.cos(ang * side), math.sin(ang * side)
+            local rx = dx * ca - dz * sa2
+            local rz = dx * sa2 + dz * ca
+            local x = ownPos.x + rx * leg
+            local z = ownPos.z + rz * leg
+            local st = land.getSurfaceType({x = x, y = z})
+            if st == 1 or st == 4 then
+                fp = {x = x, y = land.getHeight({x = x, y = z}), z = z}
+                break
+            end
+            side = -side
+        end
+
+        if not fp then
+            if AIEN.config.AIEN_debugProcessDetail == true then
+                env.info((tostring(ModuleName) .. ", ac_flank return false, no valid side point on either side"))
+            end
+            return false
+        end
+
+        -- stage 2: attack, same movement of ac_attack
+        local function stage2()
+            if group:isExist() then
+                local speed = 10
+                if AIEN.config.dismount == true then
+                    local deployed = groupDeployTroop(group, false, tgtPos)
+                    if deployed == true then
+                        speed = 4
+                    end
+                end
+                moveToPoint(group, tgtPos, 300, 500, false, "cone", nil, nil, nil, speed)
+                groupGoShoot(group)
+                if AIEN.config.AIEN_debugProcessDetail == true then
+                    env.info((tostring(ModuleName) .. ", ac_flank stage 2, attacking"))
+                end
+            end
+        end
+
+        -- stage 1: move to the side point, then wait for the arrival (or the time limit) and go to stage 2
+        local t0 = timer.getTime()
+        local function poll(_, time)
+            if not group:isExist() then
+                return nil
+            end
+            local u = group:getUnit(1)
+            local arrived = false
+            if u and u:isExist() then
+                local p = u:getPoint()
+                arrived = getDist(p, fp) < arriveDist
+            end
+            if arrived or (timer.getTime() - t0) > stageMax then
+                stage2()
+                return nil
+            end
+            return time + pollEvery
+        end
+        local funcDoAction = function()
+            if group:isExist() then
+                moveToPoint(group, fp, 60, 1, false)
+                t0 = timer.getTime()
+                timer.scheduleFunction(poll, nil, timer.getTime() + pollEvery)
+            end
+        end
+        local delay = getReactionTime(skill)
+        timer.scheduleFunction(funcDoAction, nil, timer.getTime() + delay)
+        groupGoShoot(group)
+
+        if markerDebug == true then
+            local okn, gName = pcall(function() return group:getName() end)
+            pcall(dbgDrawShapes, okn and gName or "group", {
+                {t = "line", a = ownPos, b = fp, c = {1, 0.9, 0, 1}},
+                {t = "line", a = fp, b = tgtPos, c = {1, 0.55, 0, 1}, lt = 2},
+                {t = "circle", p = fp, r = 40, c = {1, 0.9, 0, 1}},
+                {t = "text", p = {x = fp.x + 45, z = fp.z}, s = "AGGIRAMENTO (punto laterale)", c = {1, 0.9, 0, 1}},
+                {t = "circle", p = tgtPos, r = 25, c = {1, 0, 0, 1}},
+            })
+        end
+
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_flank group planned reaction, side point at " .. tostring(math.floor(getDist(ownPos, fp))) .. " m"))
+        end
+
+        if resume then
+            local destination = nil
+            local points = getMEroute(group)
+            if points and #points > 1 then
+                local data = points[#points]
+                if data and type(data) == "table" then
+                    destination = { x = data.x, y = land.getHeight({x = data.x, y = data.y}), z = data.y}
+                end
+            end
+            if not destination then
+                destination = ownPos
+            end
+            local funcresumeRoute = function()
+                if group:isExist() then
+                    moveToPoint(group, destination, 200, 10, false)
+                end
+            end
+            timer.scheduleFunction(funcresumeRoute, nil, timer.getTime() + aie_random(1200, 1500)) -- longer than ac_attack (900-1200): the flank takes more time
+        end
+
+        return true
+    else
+        if AIEN.config.AIEN_debugProcessDetail == true then
+            env.info((tostring(ModuleName) .. ", ac_flank return false due to missing variable"))
+        end
+        return false
+    end
+end
+-- [FL-END]
+
 -- summary tablem holds the "scoring model points" for each condition. This can be seen as a decision matrix for evaluate best reaction available.
 -- used for fast-filtering actions availability based on group leader skill. 
 -- It basically is an array, where the actions are listed in order of complexity. 
@@ -12949,6 +13112,75 @@ local reactionsDb = {
         ["s_cls"] = { ["MBT"] = 5.5, ["ATGM"] = 5.5, ["MLRS"] = 5.5, ["ARTY"] = 5.5, ["MISSILE"] = 5.5, ["MANPADS"] = 5.5, ["SHORAD"] = 5.5, ["AAA"] = 5.5, ["SAM"] = 5.5, ["IF5.5"] = 5.5, ["APC"] = 5.5, ["RECCE"] = 5.5, ["LOGI"] = 5.5, ["INF"] = 5.5, ["UNKN"] = 5.5, ["ARBN"] = 5.5 },
     },
     -- [ES-END]
+    -- [FL-BEGIN] ac_flank scoring. Index 14 (most complex, so only High and Excellent groups can pick it with the default skill filter). Offered only to MBT and IFV groups against a detected direct-fire ground shooter (see the [FL] line in event_hit).
+    [14]    = { -- ac_flank
+        ["name"] = "ac_flank",
+        ["ac_function"] = ac_flank,
+        ["message"] = "We're flanking the enemy before engaging.",
+        ["resume"] = true,
+        ["w_cat"] = { -- weapon category
+            [0] = 1, -- shell
+            [1] = 1, -- missile
+            [2] = 0, -- rocket
+            [3] = 0, -- bomb
+        },
+        ["s_cat"] = { -- unit category
+            [0] = 0, -- airplane
+            [1] = 0, -- helicopter
+            [2] = 3, -- ground unit
+            [3] = 0, -- ship
+            [4] = 0, -- structure
+        },
+        ["s_indirect"] = {
+            [0] = 1, -- not an indirect fire unit
+            [1] = 0, -- is an indirect fire unit
+        },
+        ["s_close"] = { -- shooter is within wpn range
+            [0] = 1, -- not so close
+            [1] = 2, -- close: the group can fight, flanking makes sense
+        },
+        ["s_fireMis"] = { -- shooter position and speed
+            [0] = 0, -- detailed shooter position not known
+            [1] = 1, -- detailed shooter position known
+        },
+        ["o_cls"] = {
+            ["MBT"] = 3,
+            ["ATGM"] = 1,
+            ["MLRS"] = 0,
+            ["ARTY"] = 0,
+            ["MISSILE"] = 0,
+            ["MANPADS"] = 0,
+            ["SHORAD"] = 0,
+            ["AAA"] = 0,
+            ["SAM"] = 0,
+            ["IFV"] = 2.5,
+            ["APC"] = 1,
+            ["RECCE"] = 1,
+            ["LOGI"] = 0,
+            ["INF"] = 1,
+            ["UNKN"] = 0,
+            ["ARBN"] = 0,
+        },
+        ["s_cls"] = {
+            ["MBT"] = 3,
+            ["ATGM"] = 2,
+            ["MLRS"] = 0,
+            ["ARTY"] = 0,
+            ["MISSILE"] = 0,
+            ["MANPADS"] = 0,
+            ["SHORAD"] = 0.5,
+            ["AAA"] = 0.5,
+            ["SAM"] = 0,
+            ["IFV"] = 3,
+            ["APC"] = 2,
+            ["RECCE"] = 2,
+            ["LOGI"] = 1,
+            ["INF"] = 1,
+            ["UNKN"] = 0.5,
+            ["ARBN"] = 0,
+        },
+    },
+    -- [FL-END]
     -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
     --[[
     [11] 	= {
@@ -14534,6 +14766,9 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                         if not (db_group.sa and db_group.sa.low_ammo == true) and not rtLoss then
                                             av_ac[12] = nil -- remove retreat
                                         end
+                                    end
+                                    if not (db_group.class == "MBT" or db_group.class == "IFV") or s_indirect == 1 or s_cat == 0 or s_cat == 1 or s_cls == "ARBN" or not a_pos or not s_detected then -- [FL] flank: only strong classes, only against a detected direct-fire ground shooter
+                                        av_ac[14] = nil -- remove flank
                                     end
                                     if db_group.class == "LOGI" then -- [ES] unarmed logistic groups run away, they don't attack
                                         av_ac[6] = nil -- remove attack
