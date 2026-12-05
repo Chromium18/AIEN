@@ -10269,6 +10269,50 @@ local function dbgDrawShapes(gName, shapes)
 end
 -- [DBG-END]
 
+-- [HX-BEGIN] helper getAwayPoint, shared by ac_withdraw, ac_retreat and ac_evadeSoft (branch claude/aien-work). Needed as long as one of them uses it.
+-- looks for a point that is away from tgtPos, in a fan of +-50 degrees around the direction "from the shooter through the group".
+-- dist: wanted distance in m (randomized 80%-120%). preferRoad: when true, candidate points snap to a road within 300 m, and road points are preferred.
+-- returns the best point (vec3) and a boolean (true if it is on a road), or nil if no valid land point was found.
+local function getAwayPoint(ownPos, tgtPos, dist, preferRoad)
+    local dx = ownPos.x - tgtPos.x
+    local dz = ownPos.z - tgtPos.z
+    local len = math.sqrt(dx * dx + dz * dz)
+    if len < 1 then
+        local a = 2 * math.pi * math.random()
+        dx, dz = math.cos(a), math.sin(a)
+    else
+        dx, dz = dx / len, dz / len
+    end
+    local best, bestRoad, bestScore = nil, false, nil
+    for i = 0, 11 do
+        local off = math.rad(-50 + 100 * i / 11)
+        local ca, sa = math.cos(off), math.sin(off)
+        local rx = dx * ca - dz * sa
+        local rz = dx * sa + dz * ca
+        local d = dist * (0.8 + 0.4 * math.random())
+        local x = ownPos.x + rx * d
+        local z = ownPos.z + rz * d
+        local onRoad = false
+        if preferRoad == true then
+            local okR, qx, qz = pcall(land.getClosestPointOnRoads, 'roads', x, z)
+            if okR and qx and qz and math.sqrt((qx - x) ^ 2 + (qz - z) ^ 2) < 300 then
+                x, z = qx, qz
+                onRoad = true
+            end
+        end
+        local st = land.getSurfaceType({x = x, y = z})
+        if st == 1 or st == 4 then
+            local p = {x = x, y = land.getHeight({x = x, y = z}), z = z}
+            local score = math.sqrt((p.x - tgtPos.x) ^ 2 + (p.z - tgtPos.z) ^ 2) + (onRoad and 1500 or 0)
+            if not bestScore or score > bestScore then
+                best, bestRoad, bestScore = p, onRoad, score
+            end
+        end
+    end
+    return best, bestRoad
+end
+-- [HX-END]
+
 --###### COUNTER BATTERY FIRE ######################################################################
 
 local function counterBattery(hitPos, tgtPos, coa) -- this function emulates counter battery fire
@@ -12157,50 +12201,6 @@ local function ac_coverTerrain(group, ownPos, tgtPos, resume, sa, skill) -- this
     end
 end
 -- [CT-END]
-
--- [HX-BEGIN] helpers shared by the reactions ac_retreat, ac_evadeSoft and ac_flank (branch claude/aien-work). If you remove those reactions, this block can go too.
--- looks for a point that is away from tgtPos, in a fan of +-50 degrees around the direction "from the shooter through the group".
--- dist: wanted distance in m (randomized 80%-120%). preferRoad: when true, candidate points snap to a road within 300 m, and road points are preferred.
--- returns the best point (vec3) and a boolean (true if it is on a road), or nil if no valid land point was found.
-local function getAwayPoint(ownPos, tgtPos, dist, preferRoad)
-    local dx = ownPos.x - tgtPos.x
-    local dz = ownPos.z - tgtPos.z
-    local len = math.sqrt(dx * dx + dz * dz)
-    if len < 1 then
-        local a = 2 * math.pi * math.random()
-        dx, dz = math.cos(a), math.sin(a)
-    else
-        dx, dz = dx / len, dz / len
-    end
-    local best, bestRoad, bestScore = nil, false, nil
-    for i = 0, 11 do
-        local off = math.rad(-50 + 100 * i / 11)
-        local ca, sa = math.cos(off), math.sin(off)
-        local rx = dx * ca - dz * sa
-        local rz = dx * sa + dz * ca
-        local d = dist * (0.8 + 0.4 * math.random())
-        local x = ownPos.x + rx * d
-        local z = ownPos.z + rz * d
-        local onRoad = false
-        if preferRoad == true then
-            local okR, qx, qz = pcall(land.getClosestPointOnRoads, 'roads', x, z)
-            if okR and qx and qz and math.sqrt((qx - x) ^ 2 + (qz - z) ^ 2) < 300 then
-                x, z = qx, qz
-                onRoad = true
-            end
-        end
-        local st = land.getSurfaceType({x = x, y = z})
-        if st == 1 or st == 4 then
-            local p = {x = x, y = land.getHeight({x = x, y = z}), z = z}
-            local score = math.sqrt((p.x - tgtPos.x) ^ 2 + (p.z - tgtPos.z) ^ 2) + (onRoad and 1500 or 0)
-            if not bestScore or score > bestScore then
-                best, bestRoad, bestScore = p, onRoad, score
-            end
-        end
-    end
-    return best, bestRoad
-end
--- [HX-END]
 
 -- [ES-BEGIN] ac_evadeSoft, added on branch claude/aien-work. Unarmed vehicles (class LOGI) drive away from the shooter, preferably along a road. To remove it: delete this block, the [13] entry in reactionsDb and the "[ES]" lines in event_hit. Search for "[ES" to find all of them.
 local function ac_evadeSoft(group, ownPos, tgtPos, resume, sa, skill) -- this will make the group to run away from the shooter, on a road if there is one close
