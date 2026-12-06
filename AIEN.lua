@@ -131,6 +131,7 @@ AIEN.config.airSupportZoneRadiusMax           = 10000             -- m, [AS] see
 AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
 AIEN.config.airSupportUseNeutralBases         = false             -- [AS] true: neutral airbases and FARPs can be used too (the F10 test menu always uses them). An airbase with unlimited aircraft in its warehouse gets a standard list of attack helicopters of the right family
 AIEN.config.airSupportCopyPayload             = true              -- [AS] true: the helicopters get a copy of the loadout of a helicopter of the same type already in the mission file, if any. false (or none found): no loadout is set, DCS uses its default for the type
+AIEN.config.airSupportPayloads                = {}                -- [AS] optional loadouts by helicopter type, i.e. AIEN.config.airSupportPayloads["Mi-28N"] = { pylons = {...}, fuel = ..., flare = ..., chaff = ..., gun = 100 } (same format as the "payload" table of a unit in the mission file). Used before anything else
 AIEN.config.airSupportNeedWarehouse           = true              -- [AS] true: only helicopters present in the airbase warehouse are used. false: warehouse not checked (standard list of attack helicopters of the right family)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
 
@@ -12842,11 +12843,28 @@ do
         local typeName = chosen.type.t
         -- loadout: kept simple on purpose. A copy of a loadout already in the mission file for the same helicopter type; if there is none (or anything goes wrong reading it, or airSupportCopyPayload is false) no loadout is set and DCS uses its own default for the type.
         local payload = nil
-        if cfg.airSupportCopyPayload ~= false then
+        local payloadSrc = "base"
+        -- 1) a loadout written by the mission designer in AIEN.config.airSupportPayloads[typeName]
+        if type(cfg.airSupportPayloads) == "table" and type(cfg.airSupportPayloads[typeName]) == "table" then
+            payload = cfg.airSupportPayloads[typeName]
+            payloadSrc = "config"
+        end
+        -- 2) a copy of a helicopter of the same type placed in the mission (a late activation group that is never activated is fine)
+        if not payload and cfg.airSupportCopyPayload ~= false then
             local okpl, pl = pcall(findPayload, typeName, coaName)
             if okpl and type(pl) == "table" then
                 payload = pl
+                payloadSrc = "mission"
             end
+        end
+        -- 3) nothing found: no pylons, but full internal fuel and full gun ammo, so at least the cannon works
+        if not payload then
+            local fuel = 1500
+            local okd, desc = pcall(Unit.getDescByName, typeName)
+            if okd and type(desc) == "table" and type(desc.fuelMassMax) == "number" and desc.fuelMassMax > 0 then
+                fuel = desc.fuelMassMax
+            end
+            payload = {pylons = {}, fuel = fuel, flare = 0, chaff = 0, gun = 100}
         end
         local units = {}
         for i = 1, 2 do
@@ -12926,7 +12944,7 @@ do
 
         st.last[coa] = now
         st.active[coa][#st.active[coa] + 1] = gName
-        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. (payload and ", loadout copied from the mission" or ", default DCS loadout (none to copy in the mission)")
+        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. ((payloadSrc == "config" and ", loadout from AIEN.config.airSupportPayloads") or (payloadSrc == "mission" and ", loadout copied from the mission") or ", ONLY CANNON: no loadout for this type in the mission (place a late activation " .. typeName .. " with weapons) or in AIEN.config.airSupportPayloads")
 
         -- warehouse: take the two helicopters out, when the stock is limited and the API allows it
         if chosen.wh and cfg.airSupportNeedWarehouse ~= false and not chosen.unlimited then
