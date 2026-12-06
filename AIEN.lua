@@ -12777,18 +12777,28 @@ do
                 if not pickC then
                     e.why = "nessun elicottero d'attacco adatto in magazzino"
                 else
-                    -- free parking spots
+                    -- free parking spots: getParking(true) already returns only the free ones (the TO_AC field is not used)
                     local okp, park = pcall(function() return e.ab:getParking(true) end)
                     local spots = {}
+                    local nPark = 0
                     if okp and type(park) == "table" then
-                        for _, p in ipairs(park) do
-                            if p.vTerminalPos and p.Term_Index and p.TO_AC ~= false and #spots < 2 then
+                        for _, p in pairs(park) do
+                            nPark = nPark + 1
+                            if type(p) == "table" and p.vTerminalPos and p.Term_Index and #spots < 2 then
                                 spots[#spots + 1] = p
                             end
                         end
                     end
+                    -- a FARP that doesn't list enough spots: the helicopters start on the FARP position, 40 m apart, without a parking index
+                    if #spots < 2 and e.helipad then
+                        spots = {}
+                        for k = 1, 2 do
+                            spots[k] = {vTerminalPos = {x = e.pt.x + (k - 1) * 40, y = e.pt.y, z = e.pt.z}}
+                        end
+                        e.noParking = true
+                    end
                     if #spots < 2 then
-                        e.why = "meno di 2 parcheggi liberi"
+                        e.why = "meno di 2 parcheggi liberi (getParking ne ha restituiti " .. tostring(nPark) .. ")"
                     else
                         e.country, e.type, e.spots = pickC, pickT, spots
                         chosen = e
@@ -12851,7 +12861,7 @@ do
                 speed = 0,
                 heading = 0,
                 skill = "High",
-                parking = sp.Term_Index,
+                parking = sp.Term_Index, -- nil on a FARP without listed spots
                 onboard_num = string.format("%03d", st.counter * 10 + i),
             }
             if payload then
