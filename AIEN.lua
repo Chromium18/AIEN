@@ -60,6 +60,7 @@ AIEN.config.redAI			    = true 		-- true/false. If true, the AI enhancement will
 AIEN.config.firemissions        = true      -- true/false. If true, each artillery in the coalition will fire automatically at available targets provided by other ground units and drones
 AIEN.config.reactions           = true      -- true/false. If true, when a mover group gets an hit, it will react accordingly to its skills and to its situational awareness, not staying there taking hits without doing nothing
 AIEN.config.suppression         = true      -- true/false. If true, once a group take fire from arty or air and it's not armoured, it will be suppressed for 15-45 seconds and won't return fire. Require reactions to be set as 'true'
+AIEN.config.airsupport          = false     -- true/false. [AS] If true, a group hit by an armored ground enemy asks for air support: 2 attack helicopters take off from the nearest airbase/FARP of its coalition that has them in the warehouse, hunt armored vehicles around the enemy and come back. Handled in the main loop (update_AIRSUPPORT), not a reaction. It creates new groups, so it's off by default. Options: airSupport* below
 AIEN.config.dismount 		    = false 	-- true/false. //BEWARE: CAN AFFECT PERFORMANCES ON LOW END SYSTEMS // Thanks to MBot's original script, if true AI ground units with infantry transport capabilities (mainly APC/IFV/Trucks) will dismount soldiers with rifle, rpg and sometimes mandpads when appropriate
 AIEN.config.initiative 		    = true 		-- true/false. If true, the ground groups will take limited initiative of attack or advance if intel and terrain allow them
 --AIEN.config.conquer 		    = true 		-- true/false. If true, the ground groups will look for nearby towns or DCS ground markers and will try to move there if intel and terrain allow them (this is limited in space cause it's designed to work appropriately with DSMC 2)
@@ -121,11 +122,11 @@ AIEN.config.proxyUnitsDistance                = 5000              -- m, if units
 AIEN.config.supportDistance					  = 8000			  -- m, maximum distance for evaluating support or cover movements when under attack
 AIEN.config.withrawDist                       = 15000             -- m, maximum distance for withdraw manoeuvre nearby a friendly support unit
 AIEN.config.withdrawAwayDist                  = 5000              -- m, [WD] withdraw when no friendly group is available in the right direction: the group moves about this far away from the shooter (randomized 80%-120%)
-AIEN.config.airSupport                        = false             -- [AS] true: a group attacked by an armored ground shooter can call 2 attack helicopters from the nearest airbase of its coalition (needs them in the airbase warehouse). It creates new groups in the mission, so it is off by default
 AIEN.config.airSupportMinRange                = 5000              -- m, [AS] airbases closer than this to the group under attack are not used
 AIEN.config.airSupportMaxRange                = 60000             -- m, [AS] airbases farther than this are not used
-AIEN.config.airSupportCooldown                = 1200              -- s, [AS] minimum time between two air support requests of the same coalition
-AIEN.config.airSupportMaxActive               = 2                 -- [AS] maximum number of air support helicopter groups alive at the same time for a coalition
+AIEN.config.airSupportCooldown                = 1200              -- s, [AS] minimum time between two air support missions of the same coalition
+AIEN.config.airSupportRequestTimeout          = 300               -- s, [AS] a request not served within this time (cooldown, no base available...) is dropped
+AIEN.config.airSupportMaxActive               = 4                 -- [AS] maximum number of air support missions (helicopter groups) alive at the same time for each coalition
 AIEN.config.airSupportZoneRadiusMin           = 5000              -- m, [AS] the helicopters hunt armored vehicles within a radius around the shooter: a random value between Min and Max, new at every request
 AIEN.config.airSupportZoneRadiusMax           = 10000             -- m, [AS] see airSupportZoneRadiusMin
 AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
@@ -202,6 +203,7 @@ end
 local groundgroupsDb    = {} -- used for general purpose on groups command
 local droneunitDb       = {} -- used mostly for artillery control
 local intelDb           = {} -- used for any enemy assessment evaluation. The getSA function is used for populating the db
+local airSupportDb      = {} -- [AS] air support requests, by group id, filled by event_hit and served by update_AIRSUPPORT
 local mountedDb         = {} -- used for assign infantry teams to each capable vehicle or trucks
 local infcarrierDb      = {} -- used for store infantry carriers informations (i.e. available space)
 
@@ -12537,11 +12539,11 @@ local function ac_flank(group, ownPos, tgtPos, resume, sa, skill) -- this will m
 end
 -- [FL-END]
 
--- [AS-BEGIN] ac_airSupport, added on branch claude/aien-work. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
+-- [AS-BEGIN] air support, added on branch claude/aien-airsupport. Not a reaction: event_hit stores a request in airSupportDb, update_AIRSUPPORT (phase F of the main loop) serves it with airSupportSpawn. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
 -- (airdrome or FARP on the ground, not ships; between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
 -- The group task is "Nothing" and the helicopters get a "search and engage in zone" waypoint task (EngageTargetsInZone), not a CAS task.
--- It is OFF by default (AIEN.config.airSupport = false): it creates new groups in the mission. To remove it: delete this block, the [15] entry in reactionsDb, the "[AS]" lines in event_hit and the airSupport* lines in the config area. Search for "[AS" to find all of them.
-local ac_airSupport
+-- It is OFF by default (AIEN.config.airsupport = false): it creates new groups in the mission. To remove it: delete this block, update_AIRSUPPORT, the phase F lines in changePhase/performPhaseCycle, the "[AS]" block in event_hit, AIEN_testAirSupport and the airsupport/airSupport* lines in the config area. Search for "[AS" to find all of them.
+local airSupportSpawn
 do
     -- countries that fly eastern helicopters (Mi-xx, Ka-xx); every other country gets western ones (AH-xx, OH-xx, SA342...). Helicopters of the other family are never picked.
     local asEast = {}
@@ -12637,10 +12639,9 @@ do
         return other
     end
 
-    ac_airSupport = function(group, ownPos, tgtPos, resume, sa, skill) -- this will call for 2 attack helicopters from the nearest suitable airbase
+    airSupportSpawn = function(group, ownPos, tgtPos) -- this will call for 2 attack helicopters from the nearest suitable airbase. Returns true if they are spawned; the reason is in AIEN.airSupportLastReason
         -- group is the group subject of the action
         -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter (the helicopters hunt armored vehicles around it)
-        -- resume is not used, sa is not used
         local cfg = AIEN.config
         AIEN.airSupportState = AIEN.airSupportState or {last = {}, active = {}, counter = 0}
         local st = AIEN.airSupportState
@@ -12649,7 +12650,7 @@ do
         local function fail(reason)
             AIEN.airSupportLastReason = reason
             if cfg.AIEN_debugProcessDetail == true then
-                env.info((tostring(ModuleName) .. ", ac_airSupport return false: " .. tostring(reason)))
+                env.info((tostring(ModuleName) .. ", airSupportSpawn return false: " .. tostring(reason)))
             end
             return false
         end
@@ -12959,7 +12960,7 @@ do
         end
 
         if cfg.AIEN_debugProcessDetail == true then
-            env.info((tostring(ModuleName) .. ", ac_airSupport " .. tostring(AIEN.airSupportLastReason)))
+            env.info((tostring(ModuleName) .. ", airSupportSpawn " .. tostring(AIEN.airSupportLastReason)))
         end
         return true
     end
@@ -13635,7 +13636,7 @@ local reactionsDb = {
     },
     -- [CT-BEGIN] ac_coverTerrain scoring. Index 11 on purpose: event_hit removes actions by number, so new ones go at the end.
     -- With the default config (skill_action_const = false) the limit is skill*2: Average (4) sees up to 8, so it does NOT get this action; Good and above do.
-    -- If you ever uncomment the ac_airSupport block below, give it index 15 (12, 13 and 14 are taken by ac_retreat, ac_evadeSoft and ac_flank).
+    -- Indexes 12, 13 and 14 are taken by ac_retreat, ac_evadeSoft and ac_flank. Air support is no longer a reaction (see AIEN.config.airsupport and update_AIRSUPPORT): the commented ac_airSupport block below is obsolete.
     [11]    = { -- ac_coverTerrain
         ["name"] = "ac_coverTerrain",
         ["ac_function"] = ac_coverTerrain,
@@ -13803,75 +13804,6 @@ local reactionsDb = {
         },
     },
     -- [FL-END]
-    -- [AS-BEGIN] ac_airSupport scoring. Index 15. Offered only when AIEN.config.airSupport is true, to groups under fire from an armored ground shooter (see the [AS] line in event_hit), and with High or Excellent skill with the default skill filter.
-    [15]    = { -- ac_airSupport
-        ["name"] = "ac_airSupport",
-        ["ac_function"] = ac_airSupport,
-        ["message"] = "We're requesting air support: attack helicopters are taking off.",
-        ["resume"] = false,
-        ["w_cat"] = { -- weapon category
-            [0] = 1.5, -- shell
-            [1] = 1.5, -- missile
-            [2] = 1, -- rocket
-            [3] = 0, -- bomb
-        },
-        ["s_cat"] = { -- unit category
-            [0] = 0, -- airplane
-            [1] = 0, -- helicopter
-            [2] = 3, -- ground unit
-            [3] = 0, -- ship
-            [4] = 0, -- structure
-        },
-        ["s_indirect"] = {
-            [0] = 1, -- not an indirect fire unit
-            [1] = 0, -- is an indirect fire unit
-        },
-        ["s_close"] = { -- shooter is within wpn range
-            [0] = 2, -- not so close: time to call help
-            [1] = 0, -- close
-        },
-        ["s_fireMis"] = { -- shooter position and speed
-            [0] = 0, -- detailed shooter position not known
-            [1] = 1, -- detailed shooter position known
-        },
-        ["o_cls"] = {
-            ["MBT"] = 1.5,
-            ["ATGM"] = 1,
-            ["MLRS"] = 0,
-            ["ARTY"] = 0,
-            ["MISSILE"] = 0,
-            ["MANPADS"] = 0,
-            ["SHORAD"] = 0,
-            ["AAA"] = 0,
-            ["SAM"] = 0,
-            ["IFV"] = 1.5,
-            ["APC"] = 1,
-            ["RECCE"] = 1,
-            ["LOGI"] = 0,
-            ["INF"] = 0.5,
-            ["UNKN"] = 0,
-            ["ARBN"] = 0,
-        },
-        ["s_cls"] = {
-            ["MBT"] = 3,
-            ["ATGM"] = 0,
-            ["MLRS"] = 0,
-            ["ARTY"] = 0,
-            ["MISSILE"] = 0,
-            ["MANPADS"] = 0,
-            ["SHORAD"] = 0,
-            ["AAA"] = 0,
-            ["SAM"] = 0,
-            ["IFV"] = 2.5,
-            ["APC"] = 2,
-            ["RECCE"] = 0,
-            ["LOGI"] = 0,
-            ["INF"] = 0,
-            ["UNKN"] = 0,
-            ["ARBN"] = 0,
-        },
-    },
-    -- [AS-END]
     -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
     --[[
     [11] 	= {
@@ -15052,6 +14984,105 @@ local function update_INITIATIVE()
     end
 end
 
+-- [AS] AIR SUPPORT update, PHASE "F": serves the requests stored by event_hit, one per cycle step
+local function update_AIRSUPPORT()
+    if PHASE == "F" then -- confirm correct PHASE of performPhaseCycle
+        if not phase_index or AIEN.config.airsupport ~= true or not airSupportDb or next(airSupportDb) == nil then -- escape condition from the 2nd loop!
+            -- remove the requests already served or dropped (all of them if the feature is off)
+            for k, r in pairs(airSupportDb) do
+                if r.done == true or AIEN.config.airsupport ~= true then
+                    airSupportDb[k] = nil
+                end
+            end
+            AIEN.changePhase()
+            timer.scheduleFunction(AIEN.performPhaseCycle, {}, timer.getTime() + phaseCycleTimer)
+            if AIEN.config.AIEN_debugProcessDetail then
+                env.info((tostring(ModuleName) .. ", update_AIRSUPPORT: phase F completed or skipped"))
+            end
+        else
+            local rData = airSupportDb[phase_index]
+            if rData and rData.done ~= true then
+                if timer.getTime() - rData.time > AIEN.config.airSupportRequestTimeout then
+                    rData.done = true
+                    if AIEN.config.AIEN_debugProcessDetail then
+                        env.info((tostring(ModuleName) .. ", update_AIRSUPPORT: request of " .. tostring(rData.n) .. " too old, dropped"))
+                    end
+                elseif not rData.group or rData.group:isExist() ~= true then
+                    rData.done = true
+                else
+                    local ok, res = pcall(airSupportSpawn, rData.group, rData.ownPos, rData.tgtPos)
+                    local reason = tostring(AIEN.airSupportLastReason)
+                    if ok and res == true then
+                        rData.done = true
+                        callOnReaction(rData.group, "airSupport", rData.ownPos, rData.tgtPos)
+                        if AIEN.config.message_feed == true then
+                            local txt = tostring(rData.n) .. ", C2, we're under attack by armored vehicles, air support is on the way: two attack helicopters are taking off."
+                            multyTypeMessage({"text", txt, 20, nil, nil, nil, rData.coa})
+                        end
+                    elseif ok and (string.find(reason, "^cooldown") or string.find(reason, "^already")) then
+                        -- temporary limit: the request waits for the next cycles, until airSupportRequestTimeout
+                    else
+                        rData.done = true
+                        if not ok then
+                            env.info((tostring(ModuleName) .. ", update_AIRSUPPORT: error " .. tostring(res)))
+                        end
+                    end
+                    if AIEN.config.AIEN_debugProcessDetail then
+                        env.info((tostring(ModuleName) .. ", update_AIRSUPPORT: request of " .. tostring(rData.n) .. ", result " .. tostring(res) .. ", " .. reason))
+                    end
+                end
+            end
+            phase_index = getNextKey(phase_keys, phase_index)
+            timer.scheduleFunction(AIEN.performPhaseCycle, {}, timer.getTime() + phaseCycleTimer)
+        end
+    end
+end
+
+-- [AS] test function, used by the F10 test menu of the demo mission: air support for a group, with the nearest enemy unit within 20 km as the target. Ignores AIEN.config.airsupport, the cooldown and the maximum of missions
+function AIEN_testAirSupport(groupName)
+    local g = Group.getByName(groupName)
+    if not g or not g:isExist() then
+        AIEN.airSupportLastReason = "group not found"
+        return false
+    end
+    local u = g:getUnit(1)
+    if not u then
+        AIEN.airSupportLastReason = "group without units"
+        return false
+    end
+    local ownPos = u:getPoint()
+    local coa = g:getCoalition()
+    local tgtPos = nil
+    local maxDist = 20000
+    local _search = function(_obj)
+        pcall(function()
+            if _obj ~= nil and Object.getCategory(_obj) == 1 and _obj:isExist() and _obj:getCoalition() ~= coa and _obj:hasAttribute("Ground Units") then
+                local d = getDist(_obj:getPoint(), ownPos)
+                if d and d < maxDist then
+                    maxDist = d
+                    tgtPos = _obj:getPoint()
+                end
+            end
+        end)
+    end
+    world.searchObjects(Object.Category.UNIT, {id = world.VolumeType.SPHERE, params = {point = ownPos, radius = 20000}}, _search)
+    if not tgtPos then
+        AIEN.airSupportLastReason = "no enemy ground unit within 20 km"
+        return false
+    end
+    AIEN.airSupportTestForce = true
+    local ok, res = pcall(airSupportSpawn, g, ownPos, tgtPos)
+    AIEN.airSupportTestForce = nil
+    if not ok then
+        AIEN.airSupportLastReason = "error: " .. tostring(res)
+        return false
+    end
+    if res == true then
+        callOnReaction(g, "airSupport", ownPos, tgtPos)
+    end
+    return res
+end
+
 -- 1ST LEVEL CYCLE FUNCTIONS
 
 function AIEN.changePhase()
@@ -15109,6 +15140,15 @@ function AIEN.changePhase()
     --]]--         
     
     elseif PHASE == "E" then
+        PHASE = "F" -- [AS] air support requests
+        phase_keys = nil
+        phase_keys = createIterator(airSupportDb) -- focus phase_keys on airSupportDb
+        phase_index = phase_keys[1]
+        if AIEN.config.AIEN_debugProcessDetail then
+            env.info((tostring(ModuleName) .. ", AIEN.changePhase, new PHASE: " .. tostring(PHASE)))
+        end
+
+    elseif PHASE == "F" then
         PHASE = "Z" -- LAST STEP
         AIEN.changePhase()
 
@@ -15156,6 +15196,9 @@ function AIEN.performPhaseCycle()
 
     elseif PHASE == "E" then
         update_INITIATIVE()   
+
+    elseif PHASE == "F" then
+        update_AIRSUPPORT() -- [AS]
         --update_TACTICAL()      
 
     --elseif PHASE == "F" then
@@ -15286,6 +15329,28 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                     end                            
                                 end
                             end
+                        end
+
+                        -- [AS] air support part: independent from reactions, it only stores a request that the main loop (update_AIRSUPPORT) will serve
+                        if AIEN.config.airsupport == true then
+                            pcall(function()
+                                if shooter:hasAttribute("Ground Units") and shooter:hasAttribute("Armored vehicles") then
+                                    local detected = true
+                                    local con = group:getController()
+                                    if con then
+                                        local okd, det = pcall(con.isTargetDetected, con, shooter)
+                                        if okd then
+                                            detected = (det == true)
+                                        end
+                                    end
+                                    if detected then
+                                        airSupportDb[group:getID()] = {group = group, n = group:getName(), coa = group:getCoalition(), ownPos = position, tgtPos = shooter:getPoint(), time = timer.getTime()}
+                                        if AIEN.config.AIEN_debugProcessDetail == true then
+                                            env.info(("AIEN.event_hit, S_EVENT_HIT, air support request stored for " .. tostring(group:getName())))
+                                        end
+                                    end
+                                end
+                            end)
                         end
 
                         -- reaction part
@@ -15478,9 +15543,6 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, shooter farther than groundSupportMaxShooterDist, ground support removed"))
                                         end
                                         av_ac[8] = nil -- remove ground support
-                                    end
-                                    if AIEN.config.airSupport ~= true or s_cat ~= 2 or not (s_cls == "MBT" or s_cls == "IFV" or s_cls == "APC") or not a_pos or not s_detected then -- [AS] air support: only if enabled and the shooter is a detected armored ground unit
-                                        av_ac[15] = nil -- remove airSupport
                                     end
                                     if not (db_group.class == "MBT" or db_group.class == "IFV") or s_indirect == 1 or s_cat == 0 or s_cat == 1 or s_cls == "ARBN" or not a_pos or not s_detected then -- [FL] flank: only strong classes, only against a detected direct-fire ground shooter
                                         av_ac[14] = nil -- remove flank
