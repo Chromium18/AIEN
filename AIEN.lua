@@ -129,6 +129,7 @@ AIEN.config.airSupportMaxActive               = 2                 -- [AS] maximu
 AIEN.config.airSupportZoneRadiusMin           = 5000              -- m, [AS] the helicopters hunt armored vehicles within a radius around the shooter: a random value between Min and Max, new at every request
 AIEN.config.airSupportZoneRadiusMax           = 10000             -- m, [AS] see airSupportZoneRadiusMin
 AIEN.config.airSupportDuration                = 1200              -- s, [AS] hunting time, then the helicopters return to the airbase and land
+AIEN.config.airSupportUseNeutralBases         = false             -- [AS] true: neutral airbases and FARPs can be used too (the F10 test menu always uses them). An airbase with unlimited aircraft in its warehouse gets a standard list of attack helicopters of the right family
 AIEN.config.airSupportCopyPayload             = true              -- [AS] true: the helicopters get a copy of the loadout of a helicopter of the same type already in the mission file, if any. false (or none found): no loadout is set, DCS uses its default for the type
 AIEN.config.airSupportNeedWarehouse           = true              -- [AS] true: only helicopters present in the airbase warehouse are used. false: warehouse not checked (standard list of attack helicopters of the right family)
 AIEN.config.groundSupportMaxShooterDist       = 5000              -- m, [GS] ground support is not called for a group that is hit by a known shooter farther than this (artillery and other long range fire don't call for ground support)
@@ -12550,8 +12551,8 @@ do
     end
     -- preference between the helicopters available in the warehouse (higher = preferred), unknown types get 3
     local asRank = {["Mi-28N"] = 10, ["AH-64D_BLK_II"] = 10, ["Ka-50_3"] = 9, ["Ka-50"] = 8, ["AH-64A"] = 8, ["Mi-24P"] = 7, ["AH-1W"] = 7, ["Mi-24V"] = 6, ["SA342M"] = 5, ["OH-58D"] = 4}
-    -- used only when AIEN.config.airSupportNeedWarehouse is false (the warehouse is not checked): the helicopter types to try
-    local asFallback = {east = {"Mi-28N", "Ka-50_3", "Ka-50", "Mi-24P", "Mi-24V"}, west = {"AH-64D_BLK_II", "AH-1W", "AH-64A"}}
+    -- used when the warehouse is not checked or is unlimited for aircraft: the helicopter types to try (types not installed in DCS are skipped)
+    local asFallback = {east = {"Mi-28N", "Ka-50_3", "Ka-50", "Mi-24P", "Mi-24V"}, west = {"AH-64D_BLK_II", "AH-64D", "AH-1W", "AH-64A", "SA342M"}}
 
     local function family(typeName)
         if string.match(typeName, "^Mi%-") or string.match(typeName, "^Ka%-") then
@@ -12561,25 +12562,52 @@ do
     end
 
     -- attack helicopter types in a warehouse inventory, with at least 2 available, only of the family of the country, best first
-    local function heliTypes(inv, countryId)
+    local function isAttackHeli(tn) -- true if DCS knows the type as an attack helicopter. If the check itself is not possible, the type is accepted
+        if type(Unit.getDescByName) ~= "function" then
+            return true
+        end
+        local okd, desc = pcall(Unit.getDescByName, tn)
+        return okd and type(desc) == "table" and type(desc.attributes) == "table" and desc.attributes["Attack helicopters"] and true or false
+    end
+
+    local function heliTypes(inv, countryId, unlimited)
         local fam = asEast[countryId] and "east" or "west"
         local out = {}
-        if AIEN.config.airSupportNeedWarehouse == false then
+        if AIEN.config.airSupportNeedWarehouse == false or unlimited == true then
             for _, tn in ipairs(asFallback[fam]) do
-                out[#out + 1] = {t = tn, n = 1000000, r = asRank[tn] or 3}
+                if isAttackHeli(tn) then
+                    out[#out + 1] = {t = tn, n = 1000000, r = asRank[tn] or 3}
+                end
             end
         elseif inv and type(inv.aircraft) == "table" then
             for tn, cnt in pairs(inv.aircraft) do
-                if type(tn) == "string" and type(cnt) == "number" and cnt >= 2 and family(tn) == fam then
-                    local okd, desc = pcall(Unit.getDescByName, tn)
-                    if okd and type(desc) == "table" and type(desc.attributes) == "table" and desc.attributes["Attack helicopters"] then
-                        out[#out + 1] = {t = tn, n = cnt, r = asRank[tn] or 3}
-                    end
+                if type(tn) == "string" and type(cnt) == "number" and cnt >= 2 and family(tn) == fam and isAttackHeli(tn) then
+                    out[#out + 1] = {t = tn, n = cnt, r = asRank[tn] or 3}
                 end
             end
         end
         table.sort(out, function(a, b) return a.r > b.r end)
         return out
+    end
+
+    -- unlimitedAircrafts flag of a base in the mission "warehouses" file: true, false, or nil when it can't be read
+    local function whUnlimited(e)
+        local ok, r = pcall(function()
+            local W = env.warehouses
+            if type(W) ~= "table" then
+                return nil
+            end
+            local t = e.helipad and W.warehouses or W.airports
+            local rec = type(t) == "table" and t[e.ab:getID()]
+            if type(rec) == "table" then
+                return rec.unlimitedAircrafts
+            end
+            return nil
+        end)
+        if ok then
+            return r
+        end
+        return nil
     end
 
     -- weapons loadout: DCS needs it in the group table, so it is copied from a helicopter of the same type that is already in the mission file (same coalition first)
@@ -12677,8 +12705,21 @@ do
 
         -- airbases of the coalition, nearest first
         local okb, bases = pcall(coalition.getAirbases, coa)
-        if not okb or type(bases) ~= "table" or #bases == 0 then
-            return fail("no airbase for the coalition")
+        if not okb or type(bases) ~= "table" then
+            bases = {}
+        end
+        local nOwn = #bases
+        -- neutral airbases too, when allowed (always during the F10 tests)
+        if cfg.airSupportUseNeutralBases == true or force then
+            local okn, nb = pcall(coalition.getAirbases, coalition.side.NEUTRAL)
+            if okn and type(nb) == "table" then
+                for _, ab in ipairs(nb) do
+                    bases[#bases + 1] = ab
+                end
+            end
+        end
+        if #bases == 0 then
+            return fail("no airbase or FARP owned by the coalition (in the Mission Editor all of them are neutral or of the other side). Set airSupportUseNeutralBases = true to use the neutral ones")
         end
         local list = {}
         local shapes = {}
@@ -12688,7 +12729,7 @@ do
                 local d = math.sqrt((pt.x - ownPos.x) ^ 2 + (pt.z - ownPos.z) ^ 2)
                 local desc = ab:getDesc()
                 local cat = desc and desc.category
-                local entry = {ab = ab, pt = pt, d = d, name = ab:getName()}
+                local entry = {ab = ab, pt = pt, d = d, name = ab:getName(), neutral = (_ > nOwn)}
                 entry.helipad = (cat == 1) -- FARP on the ground: its waypoints use helipadId instead of airdromeId
                 if cat ~= nil and cat ~= 0 and cat ~= 1 then
                     entry.why = "non e' un aeroporto o un FARP (navi escluse)"
@@ -12707,6 +12748,7 @@ do
             if not e.why and not chosen then
                 -- warehouse
                 local inv = nil
+                local unlimited = false
                 if cfg.airSupportNeedWarehouse ~= false then
                     local okw, wh = pcall(function() return e.ab:getWarehouse() end)
                     if okw and wh then
@@ -12716,11 +12758,17 @@ do
                             e.wh = wh
                         end
                     end
+                    -- no aircraft listed: the warehouse is unlimited (or can't be read). Only a warehouse that the mission file marks as limited is taken as really empty
+                    local listed = inv and type(inv.aircraft) == "table" and next(inv.aircraft) ~= nil
+                    if not listed and whUnlimited(e) ~= false then
+                        unlimited = true
+                    end
                 end
+                e.unlimited = unlimited
                 -- country and helicopter type
                 local pickC, pickT = nil, nil
                 for _, c in ipairs(countries) do
-                    local types = heliTypes(inv, c)
+                    local types = heliTypes(inv, c, unlimited)
                     if #types > 0 then
                         pickC, pickT = c, types[1]
                         break
@@ -12752,10 +12800,12 @@ do
         -- debug drawing: every airbase with the reason, the chosen one in green
         if cfg.markerDebug == true then
             for _, e in ipairs(list) do
+              if e == chosen or e.d <= cfg.airSupportMaxRange * 1.5 then -- far away bases are not drawn
                 local col = (e == chosen) and {0, 1, 0.2, 1} or {1, 0.5, 0.5, 1}
-                local label = (e == chosen) and ("AIRSUPPORT: base scelta (" .. tostring(math.floor(e.d / 1000)) .. " km), " .. tostring(e.type.t) .. " x2") or ("AIRSUPPORT: " .. tostring(e.name) .. ": " .. tostring(e.why or "ok"))
+                local label = (e == chosen) and ("AIRSUPPORT: base scelta (" .. tostring(math.floor(e.d / 1000)) .. " km" .. (e.neutral and ", neutrale" or "") .. (e.unlimited and ", magazzino illimitato" or "") .. "), " .. tostring(e.type.t) .. " x2") or ("AIRSUPPORT: " .. tostring(e.name) .. ": " .. tostring(e.why or "ok"))
                 shapes[#shapes + 1] = {t = "circle", p = e.pt, r = 500, c = col}
                 shapes[#shapes + 1] = {t = "text", p = {x = e.pt.x + 550, z = e.pt.z}, s = label, c = col}
+              end
             end
             shapes[#shapes + 1] = {t = "circle", p = ownPos, r = 12, c = {1, 1, 1, 1}}
             shapes[#shapes + 1] = {t = "circle", p = ownPos, r = cfg.airSupportMinRange, c = {1, 1, 1, 0.8}, nofill = true, lt = 2}
@@ -12869,7 +12919,7 @@ do
         AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. (payload and ", loadout copied from the mission" or ", default DCS loadout (none to copy in the mission)")
 
         -- warehouse: take the two helicopters out, when the stock is limited and the API allows it
-        if chosen.wh and cfg.airSupportNeedWarehouse ~= false then
+        if chosen.wh and cfg.airSupportNeedWarehouse ~= false and not chosen.unlimited then
             pcall(function()
                 local cnt = chosen.type.n
                 if type(chosen.wh.removeItem) == "function" then
