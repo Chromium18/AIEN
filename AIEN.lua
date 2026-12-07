@@ -12561,9 +12561,10 @@ do
     -- light anti-armor loadouts, generated from the Mission Editor presets (db_planes.lua dump of DCS). Pylon CLSIDs are the real ones of the preset; some presets are reduced to fewer pylons.
     -- AH-64 and Mi-28N: max 8 ATGM. gun = 100 (%), fuel/flare/chaff/ammo_type from the standard loadout of the type.
     local asPayloads = {
-        ["Mi-28N"] = { -- 8x9M120
+        ["Mi-28N"] = { -- 8x9M120 on pylon 1 + 20xS-8 pod on pylon 4 to balance it (from the presets "16x9M120, 40xS-8" and "80xS-8")
             pylons = {
                 [1] = {CLSID = "{CHAP_8x9M120_Ataka_V}"}, -- weapons.missiles.Ataka_9M120
+                [4] = {CLSID = "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}"}, -- weapons.nurs.C_8
             },
             fuel = 1500, flare = 128, chaff = 64, gun = 100, ammo_type = 3,
         },
@@ -12999,6 +13000,20 @@ do
         local lenb = math.max(1, math.sqrt(dxb * dxb + dzb * dzb))
         local back = math.min(5000, lenb)
         local sx, sz = tgtPos.x + dxb / lenb * back, tgtPos.z + dzb / lenb * back
+        -- task point: 5 km before the staging point (never beyond 90% of the way back to the base). Here the search and engage task starts
+        local back2 = math.min(back + 5000, lenb * 0.9)
+        if back2 < back then
+            back2 = back
+        end
+        local ex, ez = tgtPos.x + dxb / lenb * back2, tgtPos.z + dzb / lenb * back2
+        -- targets: armored vehicles first, then the other ground vehicles
+        local targetTypes = {"Armored vehicles", "Tanks", "IFV", "APC", "Ground vehicles"}
+        local engageTask = function(n)
+            return {number = n, auto = false, enabled = true, id = "EngageTargetsInZone",
+                    params = {x = tgtPos.x, y = tgtPos.z, point = {x = tgtPos.x, y = tgtPos.z}, zoneRadius = zoneRadius, targetTypes = targetTypes, priority = 0}}
+        end
+        local orbitAlt = 150
+        pcall(function() orbitAlt = land.getHeight({x = tgtPos.x, y = tgtPos.z}) + 150 end)
         local roeAction = {number = 1, auto = false, enabled = true, id = "WrappedAction", params = {action = {id = "Option", params = {name = 0, value = 0}}}} -- ROE: weapons free
         local points = {
             {
@@ -13007,18 +13022,28 @@ do
                 task = {id = "ComboTask", params = {tasks = {roeAction}}},
             },
             {
-                type = "Turning Point", action = "Turning Point", x = sx, y = sz, alt = 60, alt_type = "RADIO", speed = 55, ETA = 0, ETA_locked = false, formation_template = "",
+                -- task point: the search and engage task (en-route) starts here and stays active
+                type = "Turning Point", action = "Turning Point", x = ex, y = ez, alt = 60, alt_type = "RADIO", speed = 55, ETA = 0, ETA_locked = false, formation_template = "",
+                task = {id = "ComboTask", params = {tasks = {engageTask(1)}}},
+            },
+            {
+                -- entry point, 5 km before the hunting area
+                type = "Turning Point", action = "Turning Point", x = sx, y = sz, alt = 60, alt_type = "RADIO", speed = 45, ETA = 0, ETA_locked = false, formation_template = "",
                 task = {id = "ComboTask", params = {tasks = {}}},
             },
             {
+                -- hunting area: orbit over it for airSupportDuration (it keeps the helicopters there), the search and engage task stays active
                 type = "Turning Point", action = "Turning Point", x = tgtPos.x, y = tgtPos.z, alt = 60, alt_type = "RADIO", speed = 40, ETA = 0, ETA_locked = false, formation_template = "",
-                task = {id = "ComboTask", params = {tasks = {{
-                    number = 1, auto = false, enabled = true, id = "ControlledTask",
-                    params = {
-                        task = {id = "EngageTargetsInZone", params = {x = tgtPos.x, y = tgtPos.z, point = {x = tgtPos.x, y = tgtPos.z}, zoneRadius = zoneRadius, targetTypes = {"Armored vehicles"}, priority = 0}},
-                        stopCondition = {duration = cfg.airSupportDuration},
+                task = {id = "ComboTask", params = {tasks = {
+                    engageTask(1),
+                    {
+                        number = 2, auto = false, enabled = true, id = "ControlledTask",
+                        params = {
+                            task = {id = "Orbit", params = {pattern = "Circle", point = {x = tgtPos.x, y = tgtPos.z}, altitude = orbitAlt, speed = 30}},
+                            stopCondition = {duration = cfg.airSupportDuration},
+                        },
                     },
-                }}}},
+                }}},
             },
             {
                 type = "Land", action = "Landing", x = bx, y = bz, alt = chosen.spots[1].vTerminalPos.y, alt_type = "BARO", speed = 0, ETA = 0, ETA_locked = false, formation_template = "",
@@ -13026,7 +13051,7 @@ do
             },
         }
         -- the base the waypoints refer to: airdromeId for an airbase, helipadId for a FARP
-        for _, wpi in ipairs({1, 4}) do
+        for _, wpi in ipairs({1, #points}) do
             if chosen.helipad then
                 points[wpi].helipadId = chosen.ab:getID()
             else
