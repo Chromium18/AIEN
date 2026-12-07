@@ -12541,7 +12541,7 @@ end
 
 -- [AS-BEGIN] air support, added on branch claude/aien-airsupport. Not a reaction: event_hit stores a request in airSupportDb, update_AIRSUPPORT (phase F of the main loop) serves it with airSupportSpawn. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
 -- (airdrome or FARP on the ground, not ships; between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
--- The group task is "Nothing" and the helicopters get a "search and engage in zone" waypoint task (EngageTargetsInZone), not a CAS task.
+-- The group task is "Ground Attack" (needed to allow the engage tasks, "Nothing" makes them ignored); the helicopters get "search and engage in zone" (EngageTargetsInZone) from a task point before the entry point, and at the hunting area an AttackGroup on the enemy group that fired, then an orbit.
 -- Loadout, first found: AIEN.config.airSupportPayloads[type], a helicopter of the same type placed in the mission, the asPayloads table below (light anti-armor presets of the Mission Editor), cannon only.
 -- It is OFF by default (AIEN.config.airsupport = false): it creates new groups in the mission. To remove it: delete this block, update_AIRSUPPORT, the phase F lines in changePhase/performPhaseCycle, the "[AS]" block in event_hit, AIEN_testAirSupport and the airsupport/airSupport* lines in the config area. Search for "[AS" to find all of them.
 local airSupportSpawn
@@ -12736,7 +12736,7 @@ do
         return other
     end
 
-    airSupportSpawn = function(group, ownPos, tgtPos) -- this will call for 2 attack helicopters from the nearest suitable airbase. Returns true if they are spawned; the reason is in AIEN.airSupportLastReason
+    airSupportSpawn = function(group, ownPos, tgtPos, tgtGroupId) -- this will call for 2 attack helicopters from the nearest suitable airbase. Returns true if they are spawned; the reason is in AIEN.airSupportLastReason. tgtGroupId (optional): id of the enemy group that fired, attacked directly
         -- group is the group subject of the action
         -- ownPos is the position of the unit that has been hit, tgtPos is the position of the shooter (the helicopters hunt armored vehicles around it)
         local cfg = AIEN.config
@@ -13037,7 +13037,7 @@ do
                 task = {id = "ComboTask", params = {tasks = {
                     engageTask(1),
                     {
-                        number = 2, auto = false, enabled = true, id = "ControlledTask",
+                        number = 3, auto = false, enabled = true, id = "ControlledTask",
                         params = {
                             task = {id = "Orbit", params = {pattern = "Circle", point = {x = tgtPos.x, y = tgtPos.z}, altitude = orbitAlt, speed = 30}},
                             stopCondition = {duration = cfg.airSupportDuration},
@@ -13050,6 +13050,10 @@ do
                 task = {id = "ComboTask", params = {tasks = {}}},
             },
         }
+        -- the enemy group that fired: attacked directly at the hunting area, before the orbit
+        if tgtGroupId then
+            table.insert(points[4].task.params.tasks, 2, {number = 2, auto = false, enabled = true, id = "AttackGroup", params = {groupId = tgtGroupId}})
+        end
         -- the base the waypoints refer to: airdromeId for an airbase, helipadId for a FARP
         for _, wpi in ipairs({1, #points}) do
             if chosen.helipad then
@@ -13059,7 +13063,7 @@ do
             end
         end
         local gTable = {
-            name = gName, task = "Nothing", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
+            name = gName, task = "Ground Attack", hidden = false, visible = false, start_time = 0, communication = true, frequency = 124, modulation = 0, uncontrolled = false,
             x = units[1].x, y = units[1].y, units = units, route = {points = points},
         }
 
@@ -15136,7 +15140,7 @@ local function update_AIRSUPPORT()
                 elseif not rData.group or rData.group:isExist() ~= true then
                     rData.done = true
                 else
-                    local ok, res = pcall(airSupportSpawn, rData.group, rData.ownPos, rData.tgtPos)
+                    local ok, res = pcall(airSupportSpawn, rData.group, rData.ownPos, rData.tgtPos, rData.tgtGroupId)
                     local reason = tostring(AIEN.airSupportLastReason)
                     if ok and res == true then
                         rData.done = true
@@ -15179,6 +15183,7 @@ function AIEN_testAirSupport(groupName)
     local ownPos = u:getPoint()
     local coa = g:getCoalition()
     local tgtPos = nil
+    local tgtGroupId = nil
     local maxDist = 20000
     local _search = function(_obj)
         pcall(function()
@@ -15187,6 +15192,7 @@ function AIEN_testAirSupport(groupName)
                 if d and d < maxDist then
                     maxDist = d
                     tgtPos = _obj:getPoint()
+                    tgtGroupId = _obj:getGroup():getID()
                 end
             end
         end)
@@ -15197,7 +15203,7 @@ function AIEN_testAirSupport(groupName)
         return false
     end
     AIEN.airSupportTestForce = true
-    local ok, res = pcall(airSupportSpawn, g, ownPos, tgtPos)
+    local ok, res = pcall(airSupportSpawn, g, ownPos, tgtPos, tgtGroupId)
     AIEN.airSupportTestForce = nil
     if not ok then
         AIEN.airSupportLastReason = "error: " .. tostring(res)
@@ -15470,7 +15476,9 @@ local function event_hit(unit, shooter, weapon) -- this functions run eacht time
                                         end
                                     end
                                     if detected then
-                                        airSupportDb[group:getID()] = {group = group, n = group:getName(), coa = group:getCoalition(), ownPos = position, tgtPos = shooter:getPoint(), time = timer.getTime()}
+                                        local sgId = nil
+                                        pcall(function() sgId = shooter:getGroup():getID() end)
+                                        airSupportDb[group:getID()] = {group = group, n = group:getName(), coa = group:getCoalition(), ownPos = position, tgtPos = shooter:getPoint(), tgtGroupId = sgId, time = timer.getTime()}
                                         if AIEN.config.AIEN_debugProcessDetail == true then
                                             env.info(("AIEN.event_hit, S_EVENT_HIT, air support request stored for " .. tostring(group:getName())))
                                         end
