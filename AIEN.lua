@@ -75,7 +75,7 @@ AIEN.config.maxGroupInMovement  = 10        -- number, used to limit the maximum
 
 -- User bug report: prior to report a bug, please try reproducing it with this variable set to "true"
 AIEN.config.AIEN_debugProcessDetail = false
-AIEN.config.markerDebug = false -- [DBG] true: reactions and counter battery draw on the F10 map what they decided (labels start with the group name, marks disappear after 60 s). Set to false for normal missions
+AIEN.config.markerDebug         = false -- [DBG] true: reactions and counter battery draw on the F10 map what they decided (labels start with the group name, marks disappear after 60 s). Set to false for normal missions
 
 
 -- ############################################################################################################
