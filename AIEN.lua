@@ -12542,6 +12542,7 @@ end
 -- [AS-BEGIN] air support, added on branch claude/aien-airsupport. Not a reaction: event_hit stores a request in airSupportDb, update_AIRSUPPORT (phase F of the main loop) serves it with airSupportSpawn. A group under attack by an armored ground shooter calls for two attack helicopters, that take off from the nearest airbase of the coalition
 -- (airdrome or FARP on the ground, not ships; between airSupportMinRange and airSupportMaxRange from the group) that has them in its warehouse, then hunt armored vehicles around the shooter and come back to land.
 -- The group task is "Nothing" and the helicopters get a "search and engage in zone" waypoint task (EngageTargetsInZone), not a CAS task.
+-- Loadout, first found: AIEN.config.airSupportPayloads[type], a helicopter of the same type placed in the mission, the asPayloads table below (light anti-armor presets of the Mission Editor), cannon only.
 -- It is OFF by default (AIEN.config.airsupport = false): it creates new groups in the mission. To remove it: delete this block, update_AIRSUPPORT, the phase F lines in changePhase/performPhaseCycle, the "[AS]" block in event_hit, AIEN_testAirSupport and the airsupport/airSupport* lines in the config area. Search for "[AS" to find all of them.
 local airSupportSpawn
 do
@@ -12556,6 +12557,101 @@ do
     local asRank = {["Mi-28N"] = 10, ["AH-64D_BLK_II"] = 10, ["Ka-50_3"] = 9, ["Ka-50"] = 8, ["AH-64A"] = 8, ["Mi-24P"] = 7, ["AH-1W"] = 7, ["Mi-24V"] = 6, ["SA342M"] = 5, ["OH-58D"] = 4}
     -- used when the warehouse is not checked or is unlimited for aircraft: the helicopter types to try (types not installed in DCS are skipped)
     local asFallback = {east = {"Mi-28N", "Ka-50_3", "Ka-50", "Mi-24P", "Mi-24V"}, west = {"AH-64D_BLK_II", "AH-64D", "AH-1W", "AH-64A", "SA342M"}}
+
+    -- light anti-armor loadouts, generated from the Mission Editor presets (db_planes.lua dump of DCS). Pylon CLSIDs are the real ones of the preset; some presets are reduced to fewer pylons.
+    -- AH-64 and Mi-28N: max 8 ATGM. gun = 100 (%), fuel/flare/chaff/ammo_type from the standard loadout of the type.
+    local asPayloads = {
+        ["Mi-28N"] = { -- 8x9M120
+            pylons = {
+                [1] = {CLSID = "{CHAP_8x9M120_Ataka_V}"}, -- weapons.missiles.Ataka_9M120
+            },
+            fuel = 1500, flare = 128, chaff = 64, gun = 100, ammo_type = 3,
+        },
+        ["AH-64D_BLK_II"] = { -- 2 * M261: M151 (6PD), 2 * Hellfire station: 4*AGM-114K (reduced: pylons 2,3,5,6)
+            pylons = {
+                [2] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+                [3] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+                [5] = {CLSID = "{IAFS_ComboPak_100}"}, -- weapons.droptanks.{IAFS_ComboPak_100}
+                [6] = {CLSID = "{AN_APG_78}"}, -- weapons.containers.ah-64d_radar
+            },
+            fuel = 1140, flare = 60, chaff = 30, gun = 100, ammo_type = 1,
+        },
+        ["AH-64D"] = { -- 8xAGM-114
+            pylons = {
+                [1] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+                [4] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+            },
+            fuel = 1157, flare = 30, chaff = 30, gun = 100,
+        },
+        ["AH-64A"] = { -- 8xAGM-114
+            pylons = {
+                [1] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+                [4] = {CLSID = "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}"}, -- weapons.missiles.AGM_114K
+            },
+            fuel = 1157, flare = 30, chaff = 30, gun = 100,
+        },
+        ["Ka-50_3"] = { -- 12x9A4172, 40xS-8KOM, 4xIgla (reduced: pylons 1,4)
+            pylons = {
+                [1] = {CLSID = "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}"}, -- weapons.missiles.Vikhr_M
+                [4] = {CLSID = "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}"}, -- weapons.missiles.Vikhr_M
+            },
+            fuel = 1450, flare = 128, chaff = 0, gun = 100,
+        },
+        ["Ka-50"] = { -- 12x9A4172
+            pylons = {
+                [1] = {CLSID = "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}"}, -- weapons.missiles.Vikhr_M
+                [4] = {CLSID = "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}"}, -- weapons.missiles.Vikhr_M
+            },
+            fuel = 1450, flare = 128, chaff = 0, gun = 100,
+        },
+        ["Mi-24P"] = { -- 2xB8V20 ( S-8KOM)+4xATGM 9M114
+            pylons = {
+                [1] = {CLSID = "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"}, -- weapons.missiles.AT_6
+                [3] = {CLSID = "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}"}, -- weapons.nurs.C_8
+                [4] = {CLSID = "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}"}, -- weapons.nurs.C_8
+                [6] = {CLSID = "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"}, -- weapons.missiles.AT_6
+            },
+            fuel = 1701, flare = 192, chaff = 0, gun = 100, ammo_type = 1,
+        },
+        ["Mi-24V"] = { -- 4x9M114
+            pylons = {
+                [1] = {CLSID = "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"}, -- weapons.missiles.AT_6
+                [6] = {CLSID = "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}"}, -- weapons.missiles.AT_6
+            },
+            fuel = 1704, flare = 192, chaff = 0, gun = 100,
+        },
+        ["AH-1W"] = { -- 8xBGM-71
+            pylons = {
+                [1] = {CLSID = "{3EA17AB0-A805-4D9E-8732-4CE00CB00F17}"}, -- weapons.missiles.TOW
+                [4] = {CLSID = "{3EA17AB0-A805-4D9E-8732-4CE00CB00F17}"}, -- weapons.missiles.TOW
+            },
+            fuel = 1250, flare = 30, chaff = 30, gun = 100,
+        },
+        ["SA342M"] = { -- 2x HOT3, IR Deflector, Sand Filter
+            pylons = {
+                [1] = {CLSID = "{HOT3_R1_M}"}, -- weapons.missiles.HOT3_MBDA
+                [2] = {CLSID = "{HOT3_L1_M}"}, -- weapons.missiles.HOT3_MBDA
+                [3] = {CLSID = "FAS}"}, -- nil
+                [4] = {CLSID = "{IR_Deflector}"}, -- weapons.containers.IRDeflector
+            },
+            fuel = 416.33, flare = 32, chaff = 0, gun = 100,
+        },
+        ["OH58D"] = { -- 2x Hellfire, Gun
+            pylons = {
+                [1] = {CLSID = "OH58D_M3P_L500"}, -- weapons.containers.{CHAP_HMP400LC}
+                [5] = {CLSID = "OH58D_AGM_114_R"}, -- weapons.missiles.AGM_114K
+            },
+            fuel = 333.69, flare = 30, chaff = 0, gun = 100,
+        },
+        ["OH-58D"] = { -- 4xAGM-114
+            pylons = {
+                [1] = {CLSID = "AGM114x2_OH_58"}, -- weapons.missiles.AGM_114K
+                [2] = {CLSID = "AGM114x2_OH_58"}, -- weapons.missiles.AGM_114K
+            },
+            fuel = 454, flare = 30, chaff = 30, gun = 100,
+        },
+    }
+
 
     local function family(typeName)
         if string.match(typeName, "^Mi%-") or string.match(typeName, "^Ka%-") then
@@ -12858,7 +12954,12 @@ do
                 payloadSrc = "mission"
             end
         end
-        -- 3) nothing found: no pylons, but full internal fuel and full gun ammo, so at least the cannon works
+        -- 3) the light anti-armor loadout of the AIEN table (asPayloads)
+        if not payload and asPayloads[typeName] then
+            payload = asPayloads[typeName]
+            payloadSrc = "table"
+        end
+        -- 4) nothing found: no pylons, but full internal fuel and full gun ammo, so at least the cannon works
         if not payload then
             local fuel = 1500
             local okd, desc = pcall(Unit.getDescByName, typeName)
@@ -12945,7 +13046,7 @@ do
 
         st.last[coa] = now
         st.active[coa][#st.active[coa] + 1] = gName
-        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. ((payloadSrc == "config" and ", loadout from AIEN.config.airSupportPayloads") or (payloadSrc == "mission" and ", loadout copied from the mission") or ", ONLY CANNON: no loadout for this type in the mission (place a late activation " .. typeName .. " with weapons) or in AIEN.config.airSupportPayloads")
+        AIEN.airSupportLastReason = "ok, " .. gName .. " (" .. typeName .. " x2, country " .. tostring(chosen.country) .. ") from " .. tostring(chosen.name) .. ", " .. tostring(math.floor(chosen.d / 1000)) .. " km" .. ((payloadSrc == "config" and ", loadout from AIEN.config.airSupportPayloads") or (payloadSrc == "mission" and ", loadout copied from the mission") or (payloadSrc == "table" and ", light loadout of the AIEN table") or ", ONLY CANNON: no loadout for this type in the mission (place a late activation " .. typeName .. " with weapons) or in AIEN.config.airSupportPayloads")
 
         -- warehouse: take the two helicopters out, when the stock is limited and the API allows it
         if chosen.wh and cfg.airSupportNeedWarehouse ~= false and not chosen.unlimited then
