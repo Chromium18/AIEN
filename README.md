@@ -5,7 +5,8 @@ DCS World AI enhancement script for ground units
 - Suppression. AI is suppressed first when taking fire from any source;
 - Reactions. AI that have been hit or taken damage will perform intelligent reactions, such like evading fire, taking cover, call for support and much more;
 - Infantry dismounting. Infantry squads get out of units such as APC, IFV, Trucks;
-- Automated artillery fire missions are given to artillery groups detected beyond Line of Sight (LOS).
+- Automated artillery fire missions are given to artillery groups detected beyond Line of Sight (LOS);
+- Automated close air support by attack helicopters when an armoured group is under attack.
 
 **USAGE INFORMATIONS**:
 - The script does not require any other script to run;
