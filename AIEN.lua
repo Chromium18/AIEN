@@ -167,9 +167,9 @@ end
 --## LOCAL GENERAL INFORMATIONS VARIABLES (mostly used for debug log and info)
 local ModuleName  						= "AIEN"
 local MainVersion 						= "1"
-local SubVersion 						= "4"
-local Build 							= "0191"
-local Date								= "2025.12.08"
+local SubVersion 						= "5"
+local Build 							= "0201"
+local Date								= "2026.12.07"
 
 --## LOCAL LOW LEVEL VARIABLES
 
