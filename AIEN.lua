@@ -7861,7 +7861,7 @@ local function getTerrainSlopeAtPoint(p1, radius)
     return maxSlope  -- Ritorna l'inclinazione massima in gradi
 end
 
--- revTODO the code below is not used; an error? -> Chromium: check this out -> nope will be used
+-- NOTE: not called anywhere yet, kept on purpose for upcoming features
 local function getHeading(unit, rawHeading)
 	local unitpos = unit:getPosition()
 	if unitpos then
@@ -8733,7 +8733,7 @@ end
 
 
 --## CAPABILITY CHECKS -- these exist to identify some key characteristics of the group.
--- revTODO the code below is not used; an error? -> Chromium: check this out -> nope will be used
+-- NOTE: not called anywhere yet, kept on purpose for upcoming features
 local function group_hasAttribute(group, attribute) -- group tbl, attribute string (reference on DCS attributes) 
     if group then		
         local units = group:getUnits()
@@ -8758,7 +8758,7 @@ local function group_hasAttribute(group, attribute) -- group tbl, attribute stri
     end
 end
 
--- revTODO the code below is not used; an error? -> Chromium: check this out -> nope will be used
+-- NOTE: not called anywhere yet, kept on purpose for upcoming features
 local function group_hasSensors(group, sensor) -- group tbl, attribute string (reference on DCS attributes) 
     if group then		
         local units = group:getUnits()
@@ -9710,7 +9710,7 @@ end
 
 
 --## BASIC STATE ACTION -- these are basic command for the group.
--- revTODO the code below is not used; an error? -> Chromium: check this out -> nope will be used
+-- NOTE: not called anywhere yet, kept on purpose for upcoming features
 local function groupGoQuiet(group)
     if group and group:isExist() == true then	
         local gController = group:getController()
@@ -9722,7 +9722,7 @@ local function groupGoQuiet(group)
     end
 end
 
--- revTODO the code below is not used; an error? -> Chromium: check this out -> nope will be used
+-- NOTE: not called anywhere yet, kept on purpose for upcoming features
 local function groupGoActive(group)
     if group and group:isExist() == true then
         local gController = group:getController()
@@ -13934,7 +13934,7 @@ local reactionsDb = {
         },
     },
     -- [FL-END]
-    -- revTODO interesting, does this mean that you planned the "call for air support" feature? -> Chromium: check this out -> yes, it will be added as a client request
+    -- NOTE: obsolete reaction stub. Air support is implemented in update_AIRSUPPORT ([AS], AIEN.config.airsupport), not as a reaction
     --[[
     [11] 	= {
         ["name"] = "ac_airSupport",
@@ -14704,7 +14704,7 @@ local function update_ARTY()
                                                         }
 
                                                         local _search = function(_obj)
-                                                            -- revTODO warning with "pcall", it's a costly feature -> Chromium: check this out  -> wanted to avoid risk of weirdness over DCS bugs
+                                                            -- NOTE: pcall is costly, but it is kept on purpose: DCS objects found by searchObjects can become invalid mid-check
                                                             pcall(function()
                                                                 if _obj ~= nil and Object.getCategory(_obj) == 1 and _obj:isExist() and _obj:getCoalition() ~= gData.coa then
                                                                     
@@ -14810,7 +14810,7 @@ local function update_ARTY()
 
                                                         local curPri = 0
                                                         local _search = function(_obj)
-                                                            -- revTODO warning with "pcall", it's a costly feature -> Chromium: check this out  -> wanted to avoid risk of weirdness over DCS bugs
+                                                            -- NOTE: pcall is costly, but it is kept on purpose: DCS objects found by searchObjects can become invalid mid-check
                                                             pcall(function()
                                                                 if _obj ~= nil and Object.getCategory(_obj) == 1 and _obj:isExist() and _obj:getCoalition() ~= gData.coa then
                                                                     
@@ -15843,7 +15843,7 @@ end
 
 local function event_dead(initiator)
     
-    -- revTODO why do this twice (once below and then calling Object.getCategory lower)? -> Chromium: check this out -> cause pcallGetCategory only return the objCat and not subCat 
+    -- NOTE: pcallGetCategory is a safe existence check and returns only objCat; Object.getCategory below is needed for subCat
     local check = pcallGetCategory(initiator)
     
     if check then
