@@ -1,0 +1,74 @@
+# Attaches to every GitHub release (and pre-release):
+#   - AIEN.lua         from the release tag
+#   - the PDF manuals  copied from the previous release, unless this release already has its own
+# Runs when a release is published, or by hand from the Actions tab for an existing release.
+name: Release assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to update (e.g. v1.5.0.0204)"
+        required: true
+
+permissions:
+  contents: write
+
+# One run at a time for each release
+concurrency:
+  group: release-assets-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          sparse-checkout: AIEN.lua
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check that the tag matches the script version
+        run: |
+          field() { sed -nE "s/^local $1[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\1/p" AIEN.lua | head -1; }
+          version="$(field MainVersion).$(field SubVersion)" build="$(field Build)"
+          case "$TAG" in
+            "v$version."*"$build") ;;
+            *) echo "::warning::Tag $TAG does not match AIEN.lua (version $version, build $build)" ;;
+          esac
+
+      - name: Collect the manuals
+        run: |
+          mkdir -p manuals
+          own=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '[.assets[].name | select(endswith(".pdf"))] | length')
+          if [ "$own" -gt 0 ]; then
+            echo "This release already has its own manuals"
+            exit 0
+          fi
+          # Latest release, published before this one, that has PDF files attached
+          cur=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.published_at // empty')
+          prev=$(gh api "repos/$REPO/releases?per_page=100" --jq \
+            "[.[] | select(.tag_name != \"$TAG\" and .draft == false)
+                  | select(\"$cur\" == \"\" or .published_at < \"$cur\")
+                  | select([.assets[].name | endswith(\".pdf\")] | any)][0].tag_name // empty")
+          if [ -n "$prev" ]; then
+            gh release download "$prev" -R "$REPO" -p "*.pdf" -D manuals
+            echo "Manuals copied from release $prev"
+          else
+            echo "::warning::No manual found"
+          fi
+          ls -l manuals
+
+      - name: Attach AIEN.lua and the manuals
+        run: |
+          shopt -s nullglob
+          sha256sum AIEN.lua manuals/*.pdf
+          gh release upload "$TAG" -R "$REPO" --clobber AIEN.lua manuals/*.pdf
