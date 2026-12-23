@@ -168,8 +168,8 @@ end
 local ModuleName  						= "AIEN"
 local MainVersion 						= "1"
 local SubVersion 						= "5"
-local Build 							= "0202"
-local Date								= "2026.12.19"
+local Build 							= "0203"
+local Date								= "2026.12.23"
 
 --## LOCAL LOW LEVEL VARIABLES
 
